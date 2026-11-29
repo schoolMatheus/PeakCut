@@ -51,6 +51,14 @@ class CreationAPI(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text)
             self.assertNotIn('private-api-secret', r.text)
             self.assertTrue(client.get('/api/creation/settings').json()['voice']['has_key'])
+            with patch.object(creation.ai, 'creation_voice_catalog', return_value={'models': [], 'voices': []}) as catalog:
+                with patch.object(config, '_secret', return_value=''):
+                    self.assertEqual(client.get('/api/creation/voice-catalog/elevenlabs').status_code, 200)
+                catalog.assert_called_once_with('elevenlabs', '')
+                self.assertEqual(client.get('/api/creation/voice-catalog/openai').status_code, 200)
+                catalog.assert_called_with('openai', 'private-api-secret')
+                self.assertEqual(client.get('/api/creation/voice-catalog/unknown').status_code, 400)
+                self.assertEqual(client.get('/api/creation/settings').json()['voice']['provider'], 'openai')
             self.assertEqual(client.post(base + '/decision', json={'action': 'approve', 'revision': 0}, headers=headers).status_code, 400)
             with ctx.as_user(auth.local_user().id):
                 project=store.get(cid,pid)

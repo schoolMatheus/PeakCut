@@ -93,6 +93,7 @@ window.PeakCutCreation = (() => {
       if(pane)pane.hidden=key!==section;
       if(nav){nav.classList.toggle('on',key===section);nav.setAttribute('aria-pressed',String(key===section));}
     }
+    if(section==='services')loadVoiceCatalog();
     drawProgress();
   }
 
@@ -165,6 +166,52 @@ window.PeakCutCreation = (() => {
       <h4>Vozes favoritas</h4>${(m.voices||[]).map((v,i)=>'<div class="row">'+button("use-new-favorite",v.name||`${v.provider} · ${v.voice}`,`data-index="${i}"`)+button("favorite","Usar no serviço de voz",`data-index="${i}"`)+button("remove-favorite","Remover",`data-index="${i}" aria-label="Remover voz ${esc(v.name||v.voice)}"`)+'</div><details><summary>Configuração salva</summary><pre>'+esc(recipeText(favoriteRecipe(v)))+'</pre></details>').join(" ")||'<p class="help">Salve uma voz após ouvir a narração ou em Pesquisa, voz e revisão.</p>'}`;
   }
 
+  function voiceOptions(rows, selected, placeholder) {
+    const labels=new Map(rows.map(row=>[row.id,row.name]));
+    if(selected&&!labels.has(selected))labels.set(selected,selected+' · seleção atual');
+    const options=[['',placeholder],...labels];
+    return options.map(([id,name])=>`<option value="${esc(id)}"${id===selected?' selected':''}>${esc(name)}</option>`).join('');
+  }
+
+  let activeVoiceCatalog;
+
+  function showCatalogVoices(catalog, keepSelection) {
+    const model=document.querySelector('#creation-voice-model').value;
+    const select=document.querySelector('#creation-voice-id');
+    const allowed=catalog.models.find(row=>row.id===model)?.voices;
+    const voices=allowed?catalog.voices.filter(row=>allowed.includes(row.id)):catalog.voices;
+    const selected=keepSelection||!allowed||allowed.includes(select.value)?select.value:'';
+    select.innerHTML=voiceOptions(voices,selected,voices.length?'Escolha uma voz':'Nenhuma voz encontrada');
+    select.value=selected;
+  }
+
+  async function loadVoiceCatalog(force=false) {
+    const service=document.querySelector('#creation-voice-provider');
+    if(!service)return;
+    const provider=service.value;
+    if(!force&&activeVoiceCatalog?.service===service&&activeVoiceCatalog.provider===provider)return;
+    const request={service,provider};
+    activeVoiceCatalog=request;
+    const status=document.querySelector('#creation-catalog-status');
+    if(status)status.textContent='Carregando modelos e vozes…';
+    try {
+      const catalog=await api('/api/creation/voice-catalog/'+encodeURIComponent(provider));
+      if(request!==activeVoiceCatalog||document.querySelector('#creation-voice-provider')!==service)return;
+      const select=document.querySelector('#creation-voice-model'), selected=select.value;
+      select.innerHTML=voiceOptions(catalog.models,selected,catalog.models.length?'Escolha um modelo':'Nenhum modelo encontrado');
+      select.value=selected;
+      request.catalog=catalog;
+      showCatalogVoices(catalog,true);
+      if(status)status.textContent=catalog.notice||'';
+      const keyStatus=document.querySelector('#creation-voice-key-status');
+      if(keyStatus)keyStatus.textContent='Chave de narração: '+(catalog.has_key?'configurada.':'ainda não configurada.');
+    }catch(error){
+      if(request!==activeVoiceCatalog||document.querySelector('#creation-voice-provider')!==service)return;
+      activeVoiceCatalog=null;
+      if(status)status.textContent='Não foi possível carregar as listas. Use “Atualizar listas” para tentar novamente.';
+    }
+  }
+
   function drawServices() {
     const target=document.querySelector("#creation-services"), s=C.settings; if(!target||!s)return;
     const providers={serpapi:'SerpAPI',tavily:'Tavily',scrapedo:'Scrape.do'}, selected=s.search.provider||'serpapi';
@@ -174,18 +221,20 @@ window.PeakCutCreation = (() => {
       <p id="creation-search-key-status" class="help">${s.search.has_key?'Chave configurada para este serviço.':'Nenhuma chave configurada para este serviço.'} As chaves são salvas separadamente para cada serviço de busca.</p>
       <label class="f">Serviço de voz<select id="creation-voice-provider" data-provider="${esc(s.voice.provider)}"><option value="elevenlabs" ${s.voice.provider==="elevenlabs"?"selected":""}>ElevenLabs</option><option value="openai" ${s.voice.provider==="openai"?"selected":""}>OpenAI</option><option value="gemini" ${s.voice.provider==="gemini"?"selected":""}>Gemini / Google AI Studio</option></select></label>
       <p class="help"><span id="creation-voice-key-status">Chave de narração: ${s.voice.has_key?"configurada":"ainda não configurada"}.</span> <a href="/app/settings/ai" data-act="go" data-v="settings" data-tab="ai">Configurar em Configurações → IA</a>.</p>
-      <label class="f">Modelo de voz<input id="creation-voice-model" value="${esc(s.voice.model||"")}" placeholder="Identificador do modelo"></label>
-      <label class="f">Voz<input id="creation-voice-id" list="creation-voices" value="${esc(s.voice.voice||"")}" placeholder="Identificador da voz"><datalist id="creation-voices"></datalist></label>
+      <label class="f">Modelo de voz<select id="creation-voice-model">${voiceOptions([],s.voice.model||'','Escolha um modelo')}</select></label>
+      <label class="f">Voz<select id="creation-voice-id">${voiceOptions([],s.voice.voice||'','Escolha uma voz')}</select></label>
+      <div class="row">${button('voices','Atualizar listas')}<span id="creation-catalog-status" class="help" role="status"></span></div>
       <label class="f">Velocidade<input id="creation-voice-speed" type="number" step="0.05" min="0.25" max="4" value="${esc(s.voice.speed||1)}"></label>
       <label class="f">Estilo de interpretação<textarea id="creation-voice-direction" rows="2">${esc(s.voice.direction||"")}</textarea></label>
       <p class="help">Gemini e modelos compatíveis de OpenAI Speech aceitam direção textual. No Gemini, a velocidade é uma orientação de fala. ElevenLabs usa os controles do modelo; instruções textuais separadas não são aplicadas automaticamente.</p>
-      ${s.voice.provider==="openai"?'<p class="help">Os modelos legados da API Speech têm encerramento anunciado para 6 de janeiro de 2027. Use um modelo atualmente compatível com esse endpoint.</p>':""}
+      <p id="creation-openai-speech-note" class="help" ${s.voice.provider==='openai'?'':'hidden'}>Os modelos legados da API Speech têm encerramento anunciado para 6 de janeiro de 2027. Use um modelo atualmente compatível com esse endpoint.</p>
       <label class="f">Chave Gemini para ouvir e revisar áudio e vídeo<input id="creation-review-key" type="password" autocomplete="new-password" placeholder="${s.review.has_key?"Configurada; vazio mantém a chave":"Configure sua chave"}"></label>
       <label class="f">Modelo de revisão audiovisual<input id="creation-review-model" value="${esc(s.review.model||"")}" placeholder="Modelo Gemini com áudio e vídeo"></label>
       <details><summary>Contexto do modelo de texto</summary><label class="f">Limite em caracteres<input id="creation-context" type="number" min="20000" max="2000000" value="${s.max_context_chars}"></label><p class="help">Use um limite compatível com o modelo. Documentos não são cortados silenciosamente.</p></details>
       <button type="submit" class="btn primary">Salvar serviços</button>
-      <div class="row">${button("voices","Consultar vozes")}${button("sample","Ouvir amostra")}${button("save-favorite","Salvar voz favorita")}</div><div id="creation-sample"></div>
+      <div class="row">${button("sample","Ouvir amostra")}${button("save-favorite","Salvar voz favorita")}</div><div id="creation-sample"></div>
       <p class="help">As chaves ficam no servidor, separadas dos prompts e documentos. Os serviços podem cobrar pelo uso. A IA de texto é escolhida nas configurações gerais do PeakCut.</p></form>`;
+    if(C.section==='services')loadVoiceCatalog();
   }
 
   async function mountNarrationSettings(target) {
@@ -232,12 +281,20 @@ window.PeakCutCreation = (() => {
     }
     if(defaults[previous])C.voiceDrafts[previous]={model:fields.model?.value||"",voice:fields.voice?.value||""};
     const next=C.voiceDrafts[element.value]||defaults[element.value];
-    for(const field of ["model","voice"])if(fields[field])fields[field].value=next[field];
+    for(const field of ["model","voice"])if(fields[field]){
+      if(!narration)fields[field].innerHTML=voiceOptions([],next[field],field==='model'?'Escolha um modelo':'Escolha uma voz');
+      fields[field].value=next[field];
+    }
     const key=document.querySelector("#narration-api-key");
     if(key){key.value="";key.placeholder="Cole a chave do serviço de narração selecionado";}
     const status=document.querySelector(narration?"#narration-api-key-status":"#creation-voice-key-status");
     if(status)status.textContent="Salve a seleção e confira a chave do serviço de narração.";
     element.dataset.provider=element.value;
+    if(!narration){
+      const note=document.querySelector('#creation-openai-speech-note');
+      if(note)note.hidden=element.value!=='openai';
+      return loadVoiceCatalog(true);
+    }
   }
 
   function narrationKey() {return `${C.cid}:${C.pid}:${C.project?.narration_preview?.sha256||'draft'}`;}
@@ -374,7 +431,7 @@ window.PeakCutCreation = (() => {
       const preferences=document.querySelector("#creation-preferences").value.split("\n").filter(v=>v.trim()).map(v=>{const colon=v.indexOf(":");return {key:colon>0?v.slice(0,colon).trim():"preferência",value:colon>0?v.slice(colon+1).trim():v.trim(),status:"declared",source:"user"};});
       await saveChannelMemory({preferences});return toast("Preferências salvas.","ok");
     }
-    if(action==="voices") {await saveServices();const voices=await api("/api/creation/voices");document.querySelector("#creation-voices").innerHTML=voices.map(v=>`<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("");return toast("Vozes disponíveis no campo Voz.","ok");}
+    if(action==="voices")return loadVoiceCatalog(true);
     if(action==="sample") {await saveServices();const result=await send("/api/creation/voice-sample",{});document.querySelector("#creation-sample").innerHTML=`<audio controls src="${esc(result.url)}"></audio>`;return;}
     if(action==="save-favorite") {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");await saveServices();if(C.cid!==cid)return;const v=C.settings.voice;if(!v.voice||!v.model)throw Error("Escolha uma voz e um modelo.");await saveChannelMemory({voices:[...(C.memory?.voices||[]),{...recipeOnly(v),name:`${v.provider} · ${v.voice}`}].slice(-100)});return toast("Voz favorita salva.","ok");}
     if(action==="favorite") {const v=C.memory.voices[Number(element.dataset.index)];C.settings=await send("/api/creation/settings",{voice:favoriteRecipe(v),replace_voice:true},"PUT");drawServices();return toast("Voz selecionada. Confira a chave do provedor.","ok");}
@@ -396,6 +453,7 @@ window.PeakCutCreation = (() => {
     }
     const target=event.target;
     if(["narration-api-provider","creation-voice-provider"].includes(target.id))return changeVoiceProvider(target);
+    if(target.id==='creation-voice-model'&&activeVoiceCatalog?.catalog)return showCatalogVoices(activeVoiceCatalog.catalog,false);
     if(['creation-review-narration','creation-review-captions'].includes(target.id)){const key=target.id==='creation-review-narration'?'reviewNarration':'reviewCaptions';C[key]=target.checked;C.newTouched[key]=true;return;}
     if(['creation-new-favorite','creation-review-favorite'].includes(target.id)){
       const review=target.id==='creation-review-favorite';

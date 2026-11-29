@@ -51,6 +51,13 @@ class GeminiVoice(unittest.TestCase):
                 ai.creation_speech(self.settings, 'Olá.', '', Path(tmp) / 'speech.wav')
             self.assertNotIn('private-test', str(failure.exception))
 
+    def test_38_model_keeps_direction_out_of_spoken_text(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ai.httpx, 'post', return_value=self.response()) as post:
+            ai.creation_speech({**self.settings, 'model': 'gemini-3.8-flash-tts'}, 'Olá.', 'Tom curioso.', Path(tmp) / 'speech.wav')
+            parts = post.call_args.kwargs['json']['contents'][0]['parts']
+            self.assertEqual([part['text'] for part in parts], ['Olá.'])
+            self.assertIn('Tom curioso.', parts[0]['speechMetadata']['style'])
+
     def test_supported_prebuilt_voices_include_kore(self):
         with patch.object(ai.httpx, 'get', side_effect=AssertionError('Gemini must not query ElevenLabs')):
             names = {v['id'] for v in ai.creation_voices(self.settings)}

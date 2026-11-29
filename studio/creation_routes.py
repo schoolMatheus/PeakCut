@@ -45,6 +45,12 @@ def install(app, quota, throttle):
         throttle('creation-voices:' + ctx.uid(), 20, 60)
         return guarded(ai.creation_voices, store.settings()['voice'])
 
+    @router.get('/voice-catalog/{provider}')
+    def voice_catalog(provider: str):
+        throttle('creation-voices:' + ctx.uid(), 30, 60)
+        key = guarded(store.narration_key, provider, store.settings()['voice'])
+        return guarded(ai.creation_voice_catalog, provider, key)
+
     @router.post('/voice-sample')
     def voice_sample(body: dict = Body(...)):
         mutate()
@@ -100,8 +106,8 @@ def install(app, quota, throttle):
         mutate()
         ident = uuid.uuid4().hex
         output = config.user_dir(ctx.uid()) / 'creation-samples' / (ident + '.mp3')
-        guarded(profile.sample, cid, body.get('profile'), output)
-        return {'url': '/api/creation/voice-sample/' + ident, 'synthetic': True}
+        result = guarded(profile.sample, cid, body.get('profile'), output)
+        return {'url': '/api/creation/voice-sample/' + ident, 'synthetic': True, 'voice': result['voice']}
 
     @router.post('/projects')
     def project_new(body: dict = Body(...)):

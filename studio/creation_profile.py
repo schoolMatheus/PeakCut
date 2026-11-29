@@ -205,12 +205,39 @@ def suggest_voice(cid, value):
             'evidence': context['evidence'], 'limitations': context['limitations']}
 
 
+def automatic_voice(cid, recipe, key):
+    from . import creation
+    voices = ai.creation_voices({**recipe, 'key': key})
+    available = {row['id'] for row in voices}
+    if not available:
+        raise store.Pending('O serviço de narração não disponibilizou vozes para este modelo.')
+    # Keep the same speaker when this channel uses the previewed direction again.
+    signature = json.dumps([recipe[k] for k in ('provider', 'model', 'direction')], ensure_ascii=False)
+    path = store.channel_dir(cid) / 'voice-matches' / (prompts.digest(signature) + '.json')
+    previous = store.read(path)
+    if previous in available:
+        return previous
+    result = _ask(cid, 'Selecione a voz sintética do catálogo que melhor combina com a direção do canal. '
+                  'Retorne em voice apenas o identificador exato de uma das opções.',
+                  {'provider': recipe['provider'], 'model': recipe['model'], 'direction': recipe['direction'],
+                   'voices': voices}, creation.obj({'voice': creation.STR}))
+    choice = result.get('voice')
+    if not isinstance(choice, str) or choice not in available:
+        raise store.Pending('A IA não escolheu uma voz disponível para este modelo. Tente novamente.')
+    with store.LOCK:
+        previous = store.read(path)
+        if previous in available:
+            return previous
+        store.atomic(path, choice)
+    return choice
+
+
 def sample(cid, value, output):
     from . import creation_previews
     profile = clean(value)
     _prompt(cid, 'Gerar uma amostra de voz em uma única requisição para revisão do perfil.', {'profile': profile})
     recipe = voice_recipe(profile, store.settings()['voice'])
-    settings = creation_previews.voice_settings({'voice_config': recipe})
+    settings = creation_previews.voice_settings({'creator': cid, 'voice_config': recipe})
     result = ai.creation_speech(settings, 'Uma boa história começa com uma pergunta. Vamos descobrir a resposta com clareza, curiosidade e atenção aos detalhes.',
                                 recipe['direction'], output)
     store.atomic(Path(output).with_suffix('.json'), result)

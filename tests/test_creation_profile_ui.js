@@ -8,7 +8,7 @@ const memories={a:{creation_profile:empty(),voices:[]},b:{creation_profile:empty
 const target={isConnected:true,innerHTML:'',querySelector:()=>null};
 let hold=null;
 const context=vm.createContext({window:{},esc:escape,document:{addEventListener:(event,fn)=>listeners[event]=fn},
- send:async(url,body,method)=>{sent.push({url,body,method});if(hold)return new Promise(resolve=>hold.resolve=resolve);
+ send:async(url,body,method)=>{sent.push({url,body,method});if(hold)return new Promise((resolve,reject)=>Object.assign(hold,{resolve,reject}));
   if(url.endsWith('/suggest-voice'))return {direction:'Suggested voice',heard_audio:false};
   const cid=url.split('/').pop();memories[cid]={...memories[cid],creation_profile:{...body.profile,version:1,completed:body.complete}};return memories[cid];}});
 vm.runInContext(fs.readFileSync('web/creation-profile.js','utf8'),context);
@@ -27,6 +27,16 @@ const input=(key,value,type='text')=>listeners.input({target:{dataset:{profileFi
  await click('use-voice');assert.match(target.innerHTML,/>Suggested voice<\/textarea>/);
  mount('b');assert.doesNotMatch(target.innerHTML,/Suggested voice/);
  mount('a');assert.match(target.innerHTML,/>Suggested voice<\/textarea>/,'A channel draft survives switching channels');
+ const sampleArea=()=>target.innerHTML.split('data-profile-action="sample"')[1]?.split('creation-profile-actions')[0]||'';
+ hold={};await click('sample');
+ assert.match(sampleArea(),/Gerando.*amostra/s);
+ assert.equal(sent.at(-1).body.profile.voice_config,null);
+ const sampleRequests=sent.length;await click('sample');assert.equal(sent.length,sampleRequests);
+ hold.reject(Error('O serviço de narração respondeu HTTP 429.'));hold=null;await settle();
+ assert.match(sampleArea(),/role="alert"[^>]*>[^<]*HTTP 429/);
+ hold={};await click('sample');hold.resolve({url:'/api/creation/voice-sample/abc',voice:'Puck'});hold=null;await settle();
+ assert.match(sampleArea(),/Amostra pronta/);assert.match(sampleArea(),/Puck/);
+ assert.match(sampleArea(),/<audio [^>]*controls[^>]*src="\/api\/creation\/voice-sample\/abc"/);
  await click('next');assert.match(target.innerHTML,/padrões dos próximos vídeos/);
  input('script_style','Question, explanation, conclusion');input('editing_style','Short footage and graphics');
  hold={};const priorSaved=saved.length;await click('complete');assert.match(target.innerHTML,/fieldset disabled/);

@@ -331,6 +331,16 @@ def _stored_settings():
     return defaults
 
 
+def narration_key(provider, configured):
+    variable = {'openai': 'PEAKCUT_CREATION_OPENAI_KEY', 'elevenlabs': 'PEAKCUT_ELEVENLABS_KEY',
+                'gemini': 'PEAKCUT_CREATION_GEMINI_KEY'}.get(provider)
+    if not variable:
+        raise ValueError('Serviço de narração desconhecido.')
+    if provider == configured.get('provider') and configured.get('key'):
+        return configured['key']
+    return '' if config.ACCOUNTS else config._secret(variable, variable + '_FILE')
+
+
 def settings(*, public=False):
     defaults = _stored_settings()
     selected = defaults['search']['provider']
@@ -344,10 +354,7 @@ def settings(*, public=False):
     if not config.ACCOUNTS:
         for section, variable in [('review', 'PEAKCUT_REVIEW_KEY')]:
             defaults[section]['key'] = defaults[section].get('key') or config._secret(variable, variable + '_FILE')
-        variable = {'openai': 'PEAKCUT_CREATION_OPENAI_KEY', 'elevenlabs': 'PEAKCUT_ELEVENLABS_KEY',
-                    'gemini': 'PEAKCUT_CREATION_GEMINI_KEY'}.get(defaults['voice']['provider'])
-        if variable:
-            defaults['voice']['key'] = defaults['voice'].get('key') or config._secret(variable, variable + '_FILE')
+        defaults['voice']['key'] = narration_key(defaults['voice']['provider'], defaults['voice'])
     if public:
         for section in ('search', 'voice', 'review'):
             defaults[section]['has_key'] = bool(defaults[section].pop('key', ''))

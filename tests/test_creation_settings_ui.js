@@ -11,7 +11,7 @@ nodes["#narration-settings"] = target;
 const escape = value => String(value).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;");
 const context = vm.createContext({window:{},document:{querySelector:s=>nodes[s]||null,addEventListener:(name,fn)=>{listeners[name]=fn;}},
   S:{status:{ai:{provider:"codex",ready:true},user:{is_admin:true}},creators:[{id:"test-channel"}]},esc:escape,
-  api:async url=>{if(url==="/api/creation/projects")return [];if(url==="/api/creation/memory/test-channel")return {niche:"",preferences:[],voices:[]};assert.equal(url,"/api/creation/settings");return structuredClone(saved);},
+  api:async url=>{if(url==="/api/creation/projects")return [];if(url==="/api/creation/memory/test-channel")return {niche:"",preferences:[],voices:[]};if(url.startsWith("/api/creation/voice-catalog/"))return {models:[{id:"tts-example",name:"Modelo de teste"}],voices:[{id:"voice-example",name:"Voz de teste"}]};assert.equal(url,"/api/creation/settings");return structuredClone(saved);},
   send:async(url,body,method)=>{requests.push({url,body,method});return structuredClone(saved);},toast:()=>{}});
 vm.runInContext(script,context);
 (async()=>{
@@ -70,12 +70,16 @@ vm.runInContext(script,context);
   context.window.PeakCutCreation.mount("test-channel");
   await new Promise(resolve=>setImmediate(resolve));
   assert.match(nodes["#creation-services"].innerHTML,/<option value="gemini"/);
+  assert.match(nodes["#creation-services"].innerHTML,/<select id="creation-voice-model"/);
+  assert.match(nodes["#creation-services"].innerHTML,/<select id="creation-voice-id"/);
   nodes["#creation-voice-provider"]={id:"creation-voice-provider",value:"gemini",dataset:{provider:"elevenlabs"}};
   nodes["#creation-voice-model"]={value:"creation-eleven-model"};
   nodes["#creation-voice-id"]={value:"creation-eleven-voice"};
   await listeners.change({target:nodes["#creation-voice-provider"]});
   assert.equal(nodes["#creation-voice-model"].value,"custom-model");
   assert.equal(nodes["#creation-voice-id"].value,"CustomVoice");
+  assert.match(nodes["#creation-voice-model"].innerHTML,/Modelo de teste/);
+  assert.match(nodes["#creation-voice-id"].innerHTML,/Voz de teste/);
   nodes["#creation-voice-provider"].value="elevenlabs";
   await listeners.change({target:nodes["#creation-voice-provider"]});
   assert.equal(nodes["#creation-voice-model"].value,"creation-eleven-model");

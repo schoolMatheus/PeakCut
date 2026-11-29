@@ -80,6 +80,36 @@ class Profile(unittest.TestCase):
         self.assertEqual(project['voice_config']['voice'],'Kore')
         self.assertNotIn('private-key',json.dumps(saved))
 
+    def test_sample_and_video_use_the_same_automatic_voice(self):
+        from studio import creation_previews
+        value = complete_profile()
+        value['voice_config'] = None
+        store.save_settings({'voice': {'provider': 'gemini', 'model': 'gemini-3.8-flash-tts',
+                                       'voice': '', 'key': 'private-sample-test'}})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(profile, '_ask', return_value={'voice': 'Puck'}) as choose, \
+             patch.object(profile.ai, 'creation_speech', return_value={'voice': 'Puck'}) as speak:
+            profile.sample(self.cid, value, Path(tmp) / 'sample.mp3')
+            settings, _, direction, _ = speak.call_args.args
+            self.assertEqual((settings['voice'], direction), ('Puck', value['voice_direction']))
+            self.assertIn(value['voice_direction'], str(choose.call_args))
+            self.assertNotIn('private-sample-test', str(choose.call_args))
+            self.assertFalse(store.memory(self.cid)['creation_profile']['completed'])
+            profile.save(self.cid, value, complete=True)
+            project = store.create(self.cid, {'theme': 'Uma pergunta'})
+            self.assertEqual(creation_previews.voice_settings(project)['voice'], 'Puck')
+            choose.assert_called_once()
+            self.assertEqual(store.settings()['voice']['voice'], '')
+
+    def test_sample_rejects_an_automatic_voice_outside_the_model_catalog(self):
+        value = complete_profile()
+        value['voice_config'] = None
+        store.save_settings({'voice': {'provider': 'openai', 'model': 'tts-1',
+                                       'voice': '', 'key': 'private-sample-test'}})
+        with patch.object(profile, '_ask', return_value={'voice': 'cedar'}), patch.object(profile.ai, 'creation_speech') as speak:
+            with self.assertRaisesRegex(ValueError, 'disponível'):
+                profile.sample(self.cid, value, Path('unused.mp3'))
+            speak.assert_not_called()
+
     def test_profile_is_owned_by_the_channel_and_rejects_secret_recipe_fields(self):
         draft = complete_profile(); draft['voice_config']['key'] = 'private'
         with self.assertRaises(ValueError): profile.save(self.cid, draft, complete=True)

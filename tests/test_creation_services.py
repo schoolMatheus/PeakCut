@@ -69,6 +69,35 @@ class PublicNetwork(unittest.TestCase):
 
 
 class Services(unittest.TestCase):
+    def test_voice_catalog_without_keys_has_choices_for_each_service(self):
+        with patch.object(ai.httpx, 'get', side_effect=AssertionError('No credentials')):
+            for provider in ('gemini', 'openai', 'elevenlabs'):
+                catalog = ai.creation_voice_catalog(provider, '')
+                self.assertGreater(len(catalog['models']), 1)
+                self.assertGreater(len(catalog['voices']), 1)
+                self.assertFalse(catalog['has_key'])
+
+    def test_eleven_catalog_uses_speech_models_and_all_voice_pages(self):
+        replies = [
+            httpx.Response(200, json=[{'model_id': 'reader', 'name': 'Reader', 'can_do_text_to_speech': True},
+                                      {'model_id': 'listener', 'can_do_text_to_speech': False}]),
+            httpx.Response(200, json={'voices': [{'voice_id': 'a', 'name': 'Alice'}],
+                                     'has_more': True, 'next_page_token': 'second'}),
+            httpx.Response(200, json={'voices': [{'voice_id': 'b', 'name': 'Bob'}], 'has_more': False})]
+        with patch.object(ai.httpx, 'get', side_effect=replies) as get:
+            catalog = ai.creation_voice_catalog('elevenlabs', 'user-key')
+        self.assertEqual([row['id'] for row in catalog['models']], ['reader'])
+        self.assertEqual([row['name'] for row in catalog['voices']], ['Alice', 'Bob'])
+        self.assertEqual(get.call_args.kwargs['params']['next_page_token'], 'second')
+        self.assertNotIn('user-key', str(catalog))
+
+    def test_voice_catalog_failure_keeps_choices_and_explains_fallback(self):
+        with patch.object(ai.httpx, 'get', return_value=httpx.Response(403, text='private-test')):
+            catalog = ai.creation_voice_catalog('elevenlabs', 'private-test')
+        self.assertTrue(catalog['notice'])
+        self.assertTrue(catalog['models'])
+        self.assertNotIn('private-test', str(catalog))
+
     def test_compatibility_retry_reloads_prompt_before_each_http_send(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(prompts, 'ROOT', Path(tmp)):
             folder = Path(tmp) / 'criacao_de_videos'

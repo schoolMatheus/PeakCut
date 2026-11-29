@@ -477,12 +477,16 @@ def _gemini_creation_speech(settings, text, direction, output):
     from urllib.parse import quote
     from . import media
     model = quote(settings['model'].removeprefix('models/'), safe='')
-    style = ('Direção de interpretação, não pronunciar estas instruções: português brasileiro. '
-             'Leia somente o texto da próxima parte, sem acrescentar palavras. ' + direction)
+    style = ('Português brasileiro. ' + direction).strip()
     speed = float(settings.get('speed', 1))
     if speed != 1:
         style += f' Ritmo desejado: {speed:g} vezes a velocidade normal, preservando todas as palavras.'
-    body = {'contents': [{'role': 'user', 'parts': [{'text': style}, {'text': text}]}],
+    if model.startswith('gemini-3.8-'):
+        parts = [{'text': text, 'speechMetadata': {'style': style}}]
+    else:
+        parts = [{'text': 'Direção de interpretação, não pronunciar estas instruções. '
+                          'Leia somente o texto da próxima parte, sem acrescentar palavras. ' + style}, {'text': text}]
+    body = {'contents': [{'role': 'user', 'parts': parts}],
             'generationConfig': {'responseModalities': ['AUDIO'], 'speechConfig': {
                 'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': settings['voice']}}}}}
     body['generationConfig'].update(settings.get('request_config', {}).get('generationConfig', {}))
@@ -561,10 +565,11 @@ def creation_speech(settings, text, direction, output):
     if provider_id == 'gemini':
         result = _gemini_creation_speech(settings, text, direction, output)
         return {**result, 'voice_config': recipe, 'applied_direction': direction}
+    direction_supported = provider_id == 'openai' and not settings['model'].startswith('tts-1')
     if provider_id == "openai":
         body = {"model": settings["model"], "voice": settings["voice"], "input": text,
                 "response_format": "mp3", "speed": float(settings.get("speed", 1))}
-        if settings["model"] not in ("tts-1", "tts-1-hd") and direction:
+        if direction_supported and direction:
             body["instructions"] = direction
         url, headers = "https://api.openai.com/v1/audio/speech", {"Authorization": "Bearer " + settings["key"]}
     elif provider_id == "elevenlabs":
@@ -594,29 +599,121 @@ def creation_speech(settings, text, direction, output):
     temp.write_bytes(result.content)
     temp.replace(path)
     return {"provider": provider_id, "model": settings["model"], "voice": settings["voice"],
-            "direction_supported": provider_id == "openai" and settings["model"] not in ("tts-1", "tts-1-hd"),
-            "voice_config": recipe, "applied_direction": direction if provider_id == 'openai' and settings['model'] not in ('tts-1', 'tts-1-hd') else ''}
+            "direction_supported": direction_supported,
+            "voice_config": recipe, "applied_direction": direction if direction_supported else ''}
+
+
+_SPEECH_MODELS = {
+    'elevenlabs': {
+        'eleven_multilingual_v2': 'Eleven Multilingual v2', 'eleven_flash_v2_5': 'Eleven Flash v2.5',
+        'eleven_turbo_v2_5': 'Eleven Turbo v2.5', 'eleven_v3': 'Eleven v3', 'eleven_v4': 'Eleven v4'},
+    'openai': {'gpt-4o-mini-tts': 'GPT-4o mini TTS', 'tts-1': 'TTS-1', 'tts-1-hd': 'TTS-1 HD'},
+    'gemini': {
+        'gemini-3.8-flash-tts': 'Gemini 3.8 Flash TTS', 'gemini-3.8-flash-lite-tts': 'Gemini 3.8 Flash-Lite TTS',
+        'gemini-3.1-flash-tts-preview': 'Gemini 3.1 Flash TTS Preview',
+        'gemini-2.5-flash-preview-tts': 'Gemini 2.5 Flash Preview TTS',
+        'gemini-2.5-pro-preview-tts': 'Gemini 2.5 Pro Preview TTS'},
+}
+
+
+def _catalog_page(url, headers, params=None):
+    try:
+        response = httpx.get(url, headers=headers, params=params, timeout=10, follow_redirects=False)
+        if response.status_code != 200:
+            raise AIError(f'O serviço respondeu HTTP {response.status_code}.')
+        return response.json()
+    except (httpx.HTTPError, ValueError):
+        raise AIError('Não foi possível ler o catálogo do serviço.') from None
+
+
+def _catalog_pages(url, headers, params, rows_field, token_field, next_param):
+    seen = set()
+    while True:
+        data = _catalog_page(url, headers, params.copy())
+        if not isinstance(data, dict) or not isinstance(data.get(rows_field), list):
+            raise AIError('O serviço devolveu uma lista inválida.')
+        yield from data[rows_field]
+        token = data.get(token_field)
+        if not token or data.get('has_more') is False:
+            break
+        if not isinstance(token, str) or token in seen or len(seen) >= 49:
+            raise AIError('Não foi possível concluir a leitura do catálogo.')
+        seen.add(token)
+        params[next_param] = token
+
+
+def _speech_models(provider, key):
+    if provider == 'elevenlabs':
+        rows = _catalog_page('https://api.elevenlabs.io/v1/models', {'xi-api-key': key})
+        if not isinstance(rows, list):
+            raise AIError('Lista de modelos inválida.')
+        return {row['model_id']: row.get('name') or row['model_id'] for row in rows
+                if row.get('can_do_text_to_speech') and row.get('model_id')}
+    if provider == 'gemini':
+        rows = _catalog_pages('https://generativelanguage.googleapis.com/v1beta/models', {'x-goog-api-key': key},
+                              {'pageSize': 100}, 'models', 'nextPageToken', 'pageToken')
+        return {row['name'].removeprefix('models/'): row.get('displayName') or row['name'].removeprefix('models/')
+                for row in rows if '-tts' in row.get('name', '') and 'generateContent' in row.get('supportedGenerationMethods', [])}
+    result = _catalog_page('https://api.openai.com/v1/models', {'Authorization': 'Bearer ' + key})
+    return {row['id']: _SPEECH_MODELS['openai'].get(row['id'], row['id']) for row in result['data']
+            if re.fullmatch(r'(?:tts-1(?:-hd)?(?:-\d+)?|gpt-[\w.-]+-tts(?:-\d{4}-\d{2}-\d{2})?)', row.get('id', ''))}
+
+
+_TTS1_VOICES = ('alloy', 'ash', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer')
 
 
 def creation_voices(settings):
     if settings.get('provider') == 'gemini':
-        return [{'id': name, 'name': name} for name in (
-            'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe',
-            'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib',
-            'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima',
-            'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat')]
+        styles = {'Zephyr': 'brilhante', 'Puck': 'animada', 'Charon': 'informativa', 'Kore': 'firme',
+                  'Fenrir': 'entusiasmada', 'Leda': 'jovem', 'Orus': 'firme', 'Aoede': 'leve',
+                  'Callirrhoe': 'descontraída', 'Autonoe': 'brilhante', 'Enceladus': 'soprosa',
+                  'Iapetus': 'clara', 'Umbriel': 'descontraída', 'Algieba': 'suave', 'Despina': 'suave',
+                  'Erinome': 'clara', 'Algenib': 'rouca', 'Rasalgethi': 'informativa', 'Laomedeia': 'animada',
+                  'Achernar': 'delicada', 'Alnilam': 'firme', 'Schedar': 'regular', 'Gacrux': 'madura',
+                  'Pulcherrima': 'direta', 'Achird': 'amigável', 'Zubenelgenubi': 'casual',
+                  'Vindemiatrix': 'gentil', 'Sadachbia': 'cheia de vida', 'Sadaltager': 'didática', 'Sulafat': 'calorosa'}
+        return [{'id': name, 'name': name, 'description': style} for name, style in styles.items()]
     if settings.get("provider") == "openai":
+        if settings.get('model', '').startswith('tts-1'):
+            return [{'id': voice, 'name': voice} for voice in _TTS1_VOICES]
         return [{"id": voice, "name": voice} for voice in
                 ("alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer", "verse", "marin", "cedar")]
     if not settings.get("key"):
         raise ValueError("Configure a chave de voz primeiro.")
-    try:
-        response = httpx.get("https://api.elevenlabs.io/v2/voices", headers={"xi-api-key": settings["key"]}, timeout=30)
-    except httpx.HTTPError:
-        raise AIError("Não foi possível consultar as vozes.") from None
-    if response.status_code != 200:
-        raise AIError(f"A consulta de vozes respondeu HTTP {response.status_code}.")
-    return [{"id": v["voice_id"], "name": v.get("name") or v["voice_id"]} for v in response.json().get("voices", [])]
+    rows = _catalog_pages('https://api.elevenlabs.io/v2/voices', {'xi-api-key': settings['key']},
+                          {'page_size': 100}, 'voices', 'next_page_token', 'next_page_token')
+    return [{'id': row['voice_id'], 'name': row.get('name') or row['voice_id'],
+             'description': str(row.get('description') or '')[:300]} for row in rows if row.get('voice_id')]
+
+
+def creation_voice_catalog(provider, key):
+    """A read-only lookup. Browsing a different service never changes the saved recipe."""
+    models = _SPEECH_MODELS[provider]
+    notices = []
+    if key:
+        try:
+            models = _speech_models(provider, key)
+        except (AIError, AttributeError, TypeError, KeyError):
+            notices.append('Não foi possível consultar os modelos da conta. Exibindo o catálogo padrão.')
+    if provider == 'elevenlabs':
+        # A few public Infinity voices are available to browse before connecting an account.
+        voices = [{'id': 'gOupLcAkjEnguROwi4oS', 'name': 'Darian'}, {'id': 'OZ0L6eISlOejga3XjDFt', 'name': 'Talia'},
+                  {'id': 'WQP7cQUF5aAS6Axh5yaa', 'name': 'Elara'}, {'id': '6WwXjDDEMyNmFG95zycZ', 'name': 'Eldrin'}]
+        if key:
+            try:
+                voices = creation_voices({'provider': provider, 'key': key})
+            except (AIError, AttributeError, TypeError, KeyError):
+                notices.append('Não foi possível consultar as vozes da conta. Exibindo vozes da biblioteca pública.')
+        else:
+            notices.append('Exibindo vozes da biblioteca pública. Configure a chave ElevenLabs para consultar as vozes da sua conta.')
+    else:
+        voices = creation_voices({'provider': provider})
+    choices = [{'id': mid, 'name': name} for mid, name in models.items()]
+    if provider == 'openai':
+        for choice in choices:
+            if choice['id'].startswith('tts-1'):
+                choice['voices'] = list(_TTS1_VOICES)
+    return {'models': choices, 'voices': voices, 'notice': ' '.join(notices), 'has_key': bool(key)}
 
 
 def creation_review(settings, path, prompt):

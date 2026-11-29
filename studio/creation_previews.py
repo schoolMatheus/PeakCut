@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 import uuid
 
-from . import config, creation_store as store, creation_prompts as prompts, media
+from . import creation_store as store, creation_prompts as prompts, media
 
 NARRATION_DOC = '03_previa_narracao.md'
 CAPTIONS_DOC = '04_previa_legendas.md'
@@ -20,13 +20,14 @@ def voice_settings(project):
     from .creation_voice import clean_recipe
     configured = store.settings()['voice']
     recipe = clean_recipe(project.get('voice_config') or {k: v for k, v in configured.items() if k not in ('key', 'has_key')})
-    key = configured.get('key', '') if configured.get('provider') == recipe['provider'] else ''
-    if not key and not config.ACCOUNTS:
-        variable = {'gemini': 'PEAKCUT_CREATION_GEMINI_KEY', 'openai': 'PEAKCUT_CREATION_OPENAI_KEY',
-                    'elevenlabs': 'PEAKCUT_ELEVENLABS_KEY'}[recipe['provider']]
-        key = config._secret(variable, variable + '_FILE')
-    if not key or not recipe.get('voice') or not recipe.get('model'):
-        raise store.Pending('Configure a chave, o modelo e a voz do serviço de narração selecionado para este projeto.')
+    key = store.narration_key(recipe['provider'], configured)
+    if not key:
+        raise store.Pending('Configure a chave do serviço de narração em Configurações → IA.')
+    if not recipe['model']:
+        raise store.Pending('Escolha um modelo em Configurar serviço de voz e salve os serviços.')
+    if not recipe['voice']:
+        from .creation_profile import automatic_voice
+        recipe['voice'] = automatic_voice(project['creator'], recipe, key)
     project['voice_config'] = recipe
     return {**recipe, 'key': key}
 
