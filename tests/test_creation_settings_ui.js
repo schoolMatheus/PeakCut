@@ -10,8 +10,8 @@ const target = {isConnected:true,innerHTML:""};
 nodes["#narration-settings"] = target;
 const escape = value => String(value).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;");
 const context = vm.createContext({window:{},document:{querySelector:s=>nodes[s]||null,addEventListener:(name,fn)=>{listeners[name]=fn;}},
-  S:{status:{ai:{provider:"codex",ready:true},user:{is_admin:true}},creators:[]},esc:escape,
-  api:async url=>{assert.equal(url,"/api/creation/settings");return structuredClone(saved);},
+  S:{status:{ai:{provider:"codex",ready:true},user:{is_admin:true}},creators:[{id:"test-channel"}]},esc:escape,
+  api:async url=>{if(url==="/api/creation/projects")return [];if(url==="/api/creation/memory/test-channel")return {niche:"",preferences:[],voices:[]};assert.equal(url,"/api/creation/settings");return structuredClone(saved);},
   send:async(url,body,method)=>{requests.push({url,body,method});return structuredClone(saved);},toast:()=>{}});
 vm.runInContext(script,context);
 (async()=>{
@@ -19,6 +19,7 @@ vm.runInContext(script,context);
   assert.match(target.innerHTML,/id="narration-api-key"/);
   assert.match(target.innerHTML,/type="password"/);
   assert.match(target.innerHTML,/Narração do vídeo/);
+  assert.match(target.innerHTML,/<option value="gemini"/);
   for(const [name,value] of Object.entries({provider:"elevenlabs",key:"voice-only-test-key",model:"eleven_multilingual_v2",voice:"voice-one"}))
     nodes["#narration-api-"+name]={value};
   const submit={disabled:false};
@@ -33,8 +34,54 @@ vm.runInContext(script,context);
   await listeners.submit({target:form,preventDefault(){}});
   assert.equal("key" in requests[0].body.voice,false,"Empty field must preserve the saved key");
   assert.equal(context.S.status.ai.provider,"codex","Saving voice must preserve the chosen subscription");
+  nodes["#narration-api-key"].value="must-not-reach-gemini";
+  nodes["#narration-api-model"].value="eleven-custom-model";
+  nodes["#narration-api-voice"].value="eleven-custom-voice";
+  nodes["#narration-api-provider"].value="gemini";
+  nodes["#narration-api-provider"].id="narration-api-provider";
+  nodes["#narration-api-provider"].dataset={};
+  await listeners.change({target:nodes["#narration-api-provider"]});
+  assert.equal(nodes["#narration-api-key"].value,"","Changing company must clear the entered key");
+  assert.equal(nodes["#narration-api-model"].value,"gemini-2.5-flash-preview-tts");
+  assert.equal(nodes["#narration-api-voice"].value,"Kore");
+  nodes["#narration-api-provider"].value="elevenlabs";
+  await listeners.change({target:nodes["#narration-api-provider"]});
+  assert.equal(nodes["#narration-api-model"].value,"eleven-custom-model","Returning to a provider restores its own model");
+  assert.equal(nodes["#narration-api-voice"].value,"eleven-custom-voice","Returning to a provider restores its own voice");
+  assert.equal(nodes["#narration-api-key"].value,"","Provider drafts must never restore keys");
+  nodes["#narration-api-provider"].value="gemini";
+  await listeners.change({target:nodes["#narration-api-provider"]});
+  requests.length=0;
+  await listeners.submit({target:form,preventDefault(){}});
+  assert.equal(requests[0].body.voice.provider,"gemini");
+  assert.equal("key" in requests[0].body.voice,false,"A previous company's key must never reach Gemini");
+  nodes["#narration-api-model"].value="custom-model";
+  nodes["#narration-api-voice"].value="CustomVoice";
+  nodes["#narration-api-provider"].value="openai";
+  await listeners.change({target:nodes["#narration-api-provider"]});
+  assert.equal(nodes["#narration-api-model"].value,"gpt-4o-mini-tts","A provider's model must not cross to another provider");
+  assert.equal(nodes["#narration-api-voice"].value,"coral","A provider's voice must not cross to another provider");
+  nodes["#narration-api-provider"].value="gemini";
+  await listeners.change({target:nodes["#narration-api-provider"]});
+  assert.equal(nodes["#narration-api-model"].value,"custom-model");
+  assert.equal(nodes["#narration-api-voice"].value,"CustomVoice");
+  for(const id of ["creation-panel","creation-services","creation-list","creation-memory","creation-project"])
+    nodes["#"+id]={innerHTML:""};
+  context.window.PeakCutCreation.mount("test-channel");
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(nodes["#creation-services"].innerHTML,/<option value="gemini"/);
+  nodes["#creation-voice-provider"]={id:"creation-voice-provider",value:"gemini",dataset:{provider:"elevenlabs"}};
+  nodes["#creation-voice-model"]={value:"creation-eleven-model"};
+  nodes["#creation-voice-id"]={value:"creation-eleven-voice"};
+  await listeners.change({target:nodes["#creation-voice-provider"]});
+  assert.equal(nodes["#creation-voice-model"].value,"custom-model");
+  assert.equal(nodes["#creation-voice-id"].value,"CustomVoice");
+  nodes["#creation-voice-provider"].value="elevenlabs";
+  await listeners.change({target:nodes["#creation-voice-provider"]});
+  assert.equal(nodes["#creation-voice-model"].value,"creation-eleven-model");
+  assert.equal(nodes["#creation-voice-id"].value,"creation-eleven-voice");
   const services=script.slice(script.indexOf("function drawServices()"),script.indexOf("function drawProject()"));
   assert.doesNotMatch(services,/id="creation-voice-key"/);
   assert.match(html,/mountNarrationSettings/);
-  console.log("PASS narration settings, independent key save, blank-key preservation and existing subscription");
+  console.log("PASS narration settings, Gemini selectors/defaults, provider key isolation, custom fields and existing subscription");
 })().catch(error=>{console.error(error);process.exitCode=1;});

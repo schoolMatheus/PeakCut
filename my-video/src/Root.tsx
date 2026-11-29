@@ -25,6 +25,7 @@ export const RemotionRoot: React.FC = () => {
               fps: 30,
               durationInFrames: 30,
               safeAreaProfile: "shorts-default-v1",
+              captionStyle: "segment_v1",
             },
             assets: [],
             tracks: [],

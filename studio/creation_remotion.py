@@ -221,6 +221,10 @@ def _templates_hash():
         digest.update(str(path.relative_to(_NODE)).replace('\\', '/').encode())
         digest.update(path.read_bytes())
     digest.update(_FONT.read_bytes())
+    from . import render as caption_renderer
+    digest.update(Path(caption_renderer.__file__).read_bytes())
+    for filename in sorted(set(caption_renderer.FONT_FILES.values())):
+        digest.update((Path(caption_renderer.__file__).parent / 'fonts' / filename).read_bytes())
     digest.update(Path(__file__).read_bytes())
     digest.update(json.dumps(_PROFILE, sort_keys=True, separators=(',', ':')).encode())
     return digest.hexdigest()
@@ -251,9 +255,32 @@ def identity(timeline, folder):
     return _identity(contract.validate(timeline, folder), folder)
 
 
-def _ffmpeg(arguments, check_cancel, timeout=600):
+def _ffmpeg(arguments, check_cancel, timeout=600, *, cwd=None):
     return _run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-                 '-threads', '2', *arguments], check_cancel=check_cancel, timeout=timeout)
+                 '-threads', '2', *arguments], check_cancel=check_cancel, timeout=timeout, cwd=cwd)
+
+
+def _caption_ass(canonical, work):
+    """The same ASS templates used by PeakCut's clip editor, with aligned words."""
+    from . import render as captions
+    style = canonical['format'].get('captionStyle', 'segment_v1')
+    if style == 'segment_v1':
+        return None
+    words = []
+    for track in canonical['tracks']:
+        if track['type'] == 'captions':
+            for clip in track['clips']:
+                words.extend({'w': v['text'], 's': v['startFrame']/30, 'e': v['endFrame']/30} for v in clip['words'])
+    if not words:
+        raise ValueError('O estilo de legenda exige palavras alinhadas à narração.')
+    content = captions.build_ass(words, 0, canonical['format']['durationInFrames']/30,
+                                 '', style, [], 0, 1920*.72)
+    (work / 'captions.ass').write_text(content, encoding='utf-8')
+    fonts = work / 'caption-fonts'
+    fonts.mkdir(exist_ok=True)
+    for filename in set(captions.FONT_FILES.values()):
+        shutil.copyfile(Path(captions.__file__).parent / 'fonts' / filename, fonts / filename)
+    return 'ass=captions.ass:fontsdir=caption-fonts'
 
 
 def _input(clip, source, duration, work, tag, check_cancel, *, video=False):
@@ -311,7 +338,7 @@ def _prepare(canonical, folder, cache, work, hashes, height, check_cancel):
                         '-vf', scale + ',fps=30,tpad=stop_mode=clone:stop_duration=0.034,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast',
                         '-crf', '18', '-movflags', '+faststart', temporary], check_cancel,
                         timeout=max(120, min(1800, duration * 15)))
-                pending = target.with_suffix(target.suffix + '.' + secrets.token_hex(6) + '.pending')
+                pending = target.with_name(secrets.token_hex(12) + '.pending')
                 try:
                     shutil.copyfile(temporary, pending)
                     os.replace(pending, target)
@@ -461,7 +488,10 @@ def render(timeline, folder, output, height=960, *, check_cancel=None, on_progre
         files = {**prepared, '__font': _FONT}
         with _AssetServer(files) as server:
             media_urls = {key: value for key, value in server.urls.items() if key != '__font'}
-            job = {'timeline': canonical, 'media': media_urls, 'fontUrl': server.urls['__font'],
+            visual_timeline = canonical
+            if canonical['format'].get('captionStyle', 'segment_v1') != 'segment_v1':
+                visual_timeline = {**canonical, 'tracks': [t for t in canonical['tracks'] if t['type'] != 'captions']}
+            job = {'timeline': visual_timeline, 'media': media_urls, 'fontUrl': server.urls['__font'],
                    'output': str(visual), 'height': height,
                    'bundleDir': str(_bundle_dir(folder, identities['templates_sha256']))}
             job_path = work / 'job.json'
@@ -486,9 +516,11 @@ def render(timeline, folder, output, height=960, *, check_cancel=None, on_progre
         t0 = time.monotonic()
         mix = _mix(canonical, folder, work, check_cancel)
         finished = work / 'finished.mp4'
-        _ffmpeg(['-i', visual, '-i', mix, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy',
+        caption_filter = _caption_ass(canonical, work)
+        visual_encoding = ['-vf', caption_filter, '-c:v', 'libx264', '-preset', 'fast', '-crf', '18'] if caption_filter else ['-c:v', 'copy']
+        _ffmpeg(['-i', visual, '-i', mix, '-map', '0:v:0', '-map', '1:a:0', *visual_encoding,
                  '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', str(duration),
-                 '-movflags', '+faststart', finished], check_cancel)
+                 '-movflags', '+faststart', finished], check_cancel, cwd=work)
         timings['audio'] = round(time.monotonic() - t0, 3)
         progress('verify', .93)
         t0 = time.monotonic()
@@ -515,6 +547,7 @@ def render(timeline, folder, output, height=960, *, check_cancel=None, on_progre
                     'node': _run([node, '--version'], timeout=10).strip(),
                     'remotion': json.loads((_NODE / 'node_modules' / 'remotion' / 'package.json').read_text(encoding='utf-8'))['version']}
         manifest = {'schemaVersion': '1.0', 'renderer': 'ffmpeg_remotion', **identities,
+                    'captionStyle': canonical['format'].get('captionStyle', 'segment_v1'),
                     'font_sha256': _sha(_FONT), 'profile': {**_PROFILE, 'width': width, 'height': height},
                     'engineVersions': versions, 'timingsSeconds': timings,
                     'verification': {'duration': actual_duration, 'fullDecode': True, 'audio': True,

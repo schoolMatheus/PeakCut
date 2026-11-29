@@ -191,7 +191,37 @@ class Storage(unittest.TestCase):
             selected = creation.choose_asset(p, {'visual_query': 'a picture'})
         self.assertEqual(selected['path'], 'assets/upload.jpg')
 
-    def test_resume_reuses_valid_speech_even_after_line_gained_runtime_metadata(self):
+    def test_atomic_temporary_name_does_not_repeat_long_destination(self):
+        target = store.channel_dir(self.creator) / ('a' * 64 + '.json')
+        original = Path.write_text
+        temporary_names = []
+        def write(path, *args, **kwargs):
+            temporary_names.append(path.name)
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'write_text', write):
+            store.atomic(target, {'saved': True})
+        self.assertLessEqual(len(temporary_names[0]), 40)
+        self.assertEqual(store.read(target), {'saved': True})
+
+    def test_audio_selection_cannot_reuse_an_image_id(self):
+        from studio import creation
+        p = store.create(self.creator, {'theme': 'Topic'})
+        image = store.artifact(p, 'assets/picture.jpg')
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(b'picture')
+        audio = store.artifact(p, 'assets/voice.wav')
+        with wave.open(str(audio), 'wb') as out:
+            out.setparams((1, 2, 16000, 0, 'NONE', ''))
+            out.writeframes(b'\x00\x00' * 1600)
+        p['media_catalog'] = [
+            {'id': 'MID-001', 'kind': 'image', 'path': 'assets/picture.jpg', 'url': 'https://example.com/picture.jpg'},
+            {'id': 'MID-002', 'kind': 'audio', 'path': 'assets/voice.wav', 'url': 'https://example.com/voice.wav'}]
+        with patch.object(creation.web, 'search_google', return_value=[]), patch.object(creation.web, 'search_commons', return_value=[]), \
+             patch.object(creation, 'ask', return_value={'media_id': 'MID-002', 'reason': 'Audio asset'}):
+            selected = creation.choose_asset(p, {'media_id': 'MID-001', 'query': 'instrumental'}, kind='audio')
+        self.assertEqual(selected['id'], 'MID-002')
+
+    def test_resume_reuses_the_complete_master_after_review_failure(self):
         from studio import creation
         p = store.create(self.creator, {'theme': 'Topic'})
         for name in (creation.R, creation.S):
@@ -204,21 +234,18 @@ class Storage(unittest.TestCase):
             {'id': 'FALA-002', 'scene_id': 'CENA-002', 'text': 'Second', 'direction': 'Calm', 'pause_after': 0}]}
         calls, directions = [], []
         def speech(settings, text, direction, path):
-            calls.append(text)
-            directions.append(direction)
-            if text == 'Second':
-                raise ValueError('Temporary service failure')
+            calls.append(text);directions.append(direction)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'valid-test-audio')
             return {'direction_supported': True}
-        with patch.object(creation, 'ask', return_value=plan), patch.object(creation, 'review_media', return_value={'ok': True, 'parts': []}), \
+        with patch.object(creation, 'ask', return_value=plan), patch.object(creation, 'review_media', side_effect=[ValueError('Review unavailable'), {'ok': True, 'parts': []}]), \
              patch.object(creation.movie, 'audio_duration', return_value=1), patch.object(creation.ai, 'creation_speech', side_effect=speech), \
              patch.object(store, 'settings', return_value={'voice': {'key': 'test', 'provider': 'openai', 'voice': 'coral', 'model': 'tts', 'direction':'Global delivery'}, 'max_context_chars': 240000}):
             with self.assertRaises(ValueError): creation.narration(p)
-            with self.assertRaises(ValueError): creation.narration(p)
-        self.assertEqual(calls, ['First', 'Second', 'Second'])
-        self.assertIn('Global delivery', directions[0])
-        self.assertIn('Calm', directions[0])
+            creation.narration(p)
+        self.assertEqual(calls, ['First\n\nSecond'])
+        self.assertIn('Global delivery', directions[0]);self.assertIn('Calm', directions[0])
+        self.assertEqual(p['narration_preview']['audio'],p['single_narration']['audio'])
 
     def test_queued_feedback_survives_restart_and_resumes_as_feedback(self):
         from studio import creation
@@ -303,6 +330,40 @@ class Storage(unittest.TestCase):
         self.assertEqual(p['questions'], ['Qual trecho?', 'Qual resultado?'])
         self.assertIsNone(p['approved_revision'])
 
+    def test_one_unavailable_google_query_does_not_discard_other_sources(self):
+        from studio import creation
+        p = store.create(self.creator, {'theme': 'Topic'})
+        def ask(project, stage, operation, schema, extra=None):
+            if operation.startswith('Planejar'):
+                return {'queries': ['first', 'timeout', 'last'], 'media_queries': []}
+            if operation.startswith('Resumir'):
+                return {'relevant': True, 'summary': 'Verified source', 'facts': ['Grounded fact'], 'limitations': ''}
+            return {'document': 'Documented research'}
+        def search(query, settings, **kwargs):
+            if query == 'timeout':
+                raise store.Pending('Não foi possível conectar ao serviço de pesquisa Google.')
+            return [{'url': 'https://example.com/one'}]
+        page = {'url': 'https://example.com/one', 'title': 'Real source', 'text': 'Evidence ' * 40,
+                'access': 'page_text', 'content_hash': 'stable', 'images': []}
+        with patch.object(creation, 'ask', side_effect=ask), patch.object(creation.web, 'search_google', side_effect=search), \
+             patch.object(creation.web, 'search_youtube', return_value=[]), patch.object(creation.web, 'read_source', return_value=page):
+            creation.research(p)
+        self.assertEqual(p['source_count'], 1)
+        self.assertEqual(p['status'], 'waiting_references')
+        self.assertIn(creation.R, p['documents'])
+        self.assertTrue(any('timeout' in note for note in p['research_notes']))
+
+    def test_search_cache_reuses_resume_but_refreshes_when_deepening(self):
+        from studio import creation
+        p = store.create(self.creator, {'theme': 'Topic'})
+        with patch.object(creation.web, 'search_google', side_effect=[
+                [{'url': 'https://example.com/first'}], [{'url': 'https://example.com/new'}]]) as search:
+            first = creation.google_results(p, 'a topic')
+            self.assertEqual(creation.google_results(p, 'a topic'), first)
+            p['research_round'] = 1
+            self.assertEqual(creation.google_results(p, 'a topic')[0]['url'], 'https://example.com/new')
+            self.assertEqual(search.call_count, 2)
+
     def test_clear_visual_change_is_saved_while_other_feedback_needs_clarification(self):
         from studio import creation
         p=store.create(self.creator,{'theme':'Topic'})
@@ -326,7 +387,7 @@ class Storage(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_full_pipeline_requires_review_and_reads_prompts_with_documents(self):
-        from studio import creation, db, tools
+        from studio import creation, creation_captions, db, tools
         from PIL import Image
         db.init()
         tools.setup()
@@ -375,7 +436,18 @@ class Workflow(unittest.TestCase):
                  patch.object(creation.ai, 'call', side_effect=model), patch.object(creation.web, 'search_google', return_value=candidates), \
                  patch.object(creation.web, 'search_youtube', return_value=[]), patch.object(creation.web, 'read_source', side_effect=source), \
                  patch.object(creation.ai, 'creation_speech', side_effect=speech), patch.object(creation.ai, 'creation_review', return_value={'ok': True, 'issues': [], 'summary': 'Checked'}), \
-                 patch.object(creation.web, 'download_asset', side_effect=download):
+                 patch.object(creation.web, 'download_asset', side_effect=download), \
+                 patch.object(creation_captions, '_recognize', return_value=[{'w':'Uma','s':0,'e':.18},{'w':'explicação.','s':.18,'e':.4}]):
+                creation.run(cid, p['id'])
+                p = store.get(cid, p['id'])
+                self.assertEqual(p['status'], 'waiting_narration', p.get('message'))
+                self.assertNotIn('pilot', p['artifacts'])
+                creation.previews.approve_narration(p, p['narration_preview']['sha256'])
+                creation.run(cid, p['id'])
+                p = store.get(cid, p['id'])
+                self.assertEqual(p['status'], 'waiting_captions', p.get('message'))
+                self.assertNotIn('pilot', p['artifacts'])
+                creation.previews.approve_captions(p, p['captions_preview']['sha256'])
                 creation.run(cid, p['id'])
                 p = store.get(cid, p['id'])
                 self.assertEqual(p['status'], 'waiting_feedback', p.get('message'))

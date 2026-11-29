@@ -98,6 +98,7 @@ export const timelineSchema = z
       height: z.literal(1920).default(1920),
       fps: z.literal(30).default(30),
       durationInFrames: duration,
+      captionStyle: z.enum(["segment_v1", "bounce", "hype", "clean"]).default("segment_v1"),
       safeAreaProfile: z
         .literal("shorts-default-v1")
         .default("shorts-default-v1"),
@@ -226,7 +227,7 @@ export const timelineSchema = z
           issue([...path, "styleId"], "Choose an installed caption style");
         if (
           track.type === "captions" &&
-          clip.styleId === "karaoke_v1" &&
+          (clip.styleId === "karaoke_v1" || timeline.format.captionStyle !== "segment_v1") &&
           !clip.words.length
         )
           issue([...path, "words"], "Karaoke needs aligned words");

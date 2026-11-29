@@ -30,6 +30,25 @@ class RenderBoundary(unittest.TestCase):
         self.assertNotIn('NODE_OPTIONS', env)
         self.assertEqual(env['PATH'], 'system-path')
 
+    def test_prepared_cache_uses_short_temporary_name_on_windows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            cache, work = folder / 'cache', folder / 'work'
+            cache.mkdir()
+            work.mkdir()
+            (folder / 'image.png').write_bytes(b'image')
+            canonical = {'format': {'fps': 30}, 'assets': [{'id': 'a', 'kind': 'image', 'file': 'image.png'}],
+                         'tracks': [{'type': 'video', 'clips': [{'id': 'c', 'assetId': 'a', 'durationInFrames': 30}]}]}
+            original_copy = self.render.shutil.copyfile
+            def copy(source, target):
+                self.assertLessEqual(len(Path(target).name), 40)
+                return original_copy(source, target)
+            def ffmpeg(arguments, *args, **kwargs):
+                Path(arguments[-1]).write_bytes(b'prepared')
+            with patch.object(self.render, '_ffmpeg', side_effect=ffmpeg), patch.object(self.render.shutil, 'copyfile', side_effect=copy):
+                prepared = self.render._prepare(canonical, folder, cache, work, {'a': 'hash'}, 960, None)
+            self.assertEqual(prepared['c'].read_bytes(), b'prepared')
+
     def test_asset_server_serves_only_exact_job_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

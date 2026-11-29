@@ -10,6 +10,7 @@ import uuid
 
 from . import ai, config, creators, ctx, jobs, media, usage
 from . import creation_prompts as instructions, creation_store as store
+from . import creation_previews as previews
 from . import creation_web as web, creation_render as movie
 
 R = '01_pesquisa_referencias.md'
@@ -76,6 +77,9 @@ def snapshot(project, stage, operation, extra=None):
     # A partial research/review and narration directions also travel on retries.
     for name in ([R] if stage == 1 else [N, I] if stage == 3 else [P] if stage == 4 else []):
         if name in project['documents'] and name not in docs:
+            docs.update(store.read_documents(project, [name]))
+    for name in (previews.NARRATION_DOC, previews.CAPTIONS_DOC):
+        if int(name[:2]) <= stage and name in project['documents'] and name not in docs:
             docs.update(store.read_documents(project, [name]))
     context = {'theme': project['theme'], 'duration': project['duration'], 'aspect': '9:16',
                'platform': project['platform'], 'brief': project.get('brief', ''),
@@ -195,6 +199,21 @@ def research_candidates(seeds, found):
     return output
 
 
+def google_results(project, query, *, images=False):
+    """A failed query must not erase successful paid searches when resuming."""
+    cache = project.setdefault('search_cache', {})
+    settings = store.settings()['search']
+    provider = settings.get('provider', 'serpapi')
+    legacy_key = str(project.get('research_round', 0)) + ':' + ('images:' if images else 'pages:') + query
+    cache_key = provider + ':' + legacy_key
+    if cache_key not in cache and provider == 'serpapi' and legacy_key in cache:
+        cache[cache_key] = copy.deepcopy(cache[legacy_key])
+    if cache_key not in cache:
+        cache[cache_key] = web.search_google(query, settings, images=images)
+        store.save(project)
+    return copy.deepcopy(cache[cache_key])
+
+
 def research(project):
     announce(project, 'Preparando consultas e relendo as instruções de pesquisa.')
     plan = ask(project, 1, 'Planejar 5 a 8 consultas complementares para Google e YouTube, incluindo fontes primárias, '
@@ -208,15 +227,23 @@ def research(project):
     seeds = [{'url': value} for value in project['references'] if value.startswith(('http://', 'https://'))]
     found = []
     for query in queries:
-        announce(project, 'Pesquisando Google: ' + query[:140])
-        found.extend(web.search_google(query, store.settings()['search']))
+        announce(project, 'Pesquisando na web: ' + query[:140])
+        try:
+            found.extend(google_results(project, query))
+        except store.Pending as error:
+            project.setdefault('research_notes', []).append('Consulta de busca indisponível: ' + query[:300] + '. ' + str(error))
+            store.save(project)
     try:
         found.extend(web.search_youtube(queries[0]))
     except Exception:
         project.setdefault('research_notes', []).append('A busca YouTube não respondeu nesta execução. Outras fontes foram pesquisadas.')
     for query in plan.get('media_queries', [])[:3]:
         if isinstance(query, str):
-            _register_media(project, web.search_google(query, store.settings()['search'], images=True))
+            try:
+                _register_media(project, google_results(project, query, images=True))
+            except store.Pending as error:
+                project.setdefault('research_notes', []).append('Consulta de mídia indisponível: ' + query[:300] + '. ' + str(error))
+                store.save(project)
     sources = project.setdefault('sources', [])
     candidates = research_candidates(seeds, found)
     seed_urls = {web.canonical(v['url']) for v in seeds}
@@ -303,6 +330,7 @@ def script(project):
                  'transition_duration em segundos (até 2); original_volume de 0 a 1, mudo por padrão. '
                  'overlays opcionais: textos com template_id, at/duration em segundos relativos à cena e x/y normalizados. '
                  'Não solicitar comandos de shell. media_id deve existir no catálogo ou ser vazio com visual_query específico. '
+                 'text é somente o título visual curto, com até 5 palavras; narration_plan contém a fala e sua intenção. '
                  'Tracks descrevem trilha/efeitos reais necessários: media_id disponível ou query para localizar, '
                  'kind music ou effect, at/duration em segundos, volume entre 0 e 1 e loop booleano.', SCRIPT)
     scenes = result.get('scenes')
@@ -376,13 +404,14 @@ def review_media(project, stage, path, expected):
 
 
 def narration(project):
-    announce(project, 'Preparando direção de voz e narração por cena.')
-    settings = store.settings()['voice']
+    announce(project, 'Preparando a narração integral com uma só voz.')
+    settings = previews.voice_settings(project)
     if not settings.get('key') or not settings.get('voice') or not settings.get('model'):
         raise store.Pending('Configure serviço, modelo, voz e chave de narração antes de gerar os áudios.')
     if not project.get('narration') or project.get('narration_script') != project['script_fingerprint']:
         result = ask(project, 3, 'Criar a narração integral e direção detalhada. Cada fala deve pertencer a uma cena existente. '
-                     'Dividir falas em até 3500 caracteres. pause_after em segundos de 0 a 5. '
+                     'As falas por cena são apenas marcações do roteiro: TODO o texto será sintetizado em UMA requisição com UMA voz. '
+                     'O texto integral deve ter até 4096 caracteres. pause_after em segundos de 0 a 5. '
                      'Separar texto falado de direção; não acrescentar fatos à pesquisa. Respeitar o estilo de voz configurado.', LINES,
                      {'voice_settings': {k: v for k, v in settings.items() if k != 'key'}})
         lines = result.get('lines')
@@ -396,60 +425,19 @@ def narration(project):
             line['pause_after'] = store.number(line.get('pause_after', 0), 0, 5, 'Pausa')
         project['narration'], project['narration_script'] = result, project['script_fingerprint']
         store.document(project, N, _json_doc(result['document'], {'lines': lines, 'voice': {k: v for k, v in settings.items() if k != 'key'}}))
-    lines = project['narration']['lines']
-    for line in lines:
-        check(project)
-        descriptor = {k: line.get(k) for k in ('id', 'scene_id', 'text', 'direction', 'pause_after')}
-        direction = '\n'.join(v for v in (settings.get('direction', ''), line['direction']) if v)
-        fingerprint = instructions.digest(json.dumps([descriptor, {k: v for k, v in settings.items() if k != 'key'}], sort_keys=True))
-        relative = f'audio/{line["id"]}-{fingerprint[:12]}.mp3'
-        path = store.artifact(project, relative)
-        receipt = path.with_suffix('.json')
-        if not path.exists() or not receipt.exists():
-            snapshot(project, 3, 'Sintetizar a fala com a API configurada.', {'line': line})
-            announce(project, 'Gerando narração: ' + line['id'])
-            result = ai.creation_speech(settings, line['text'], direction, path)
-            result.update(duration=movie.audio_duration(path), path=relative, fingerprint=fingerprint)
-            store.atomic(receipt, result)
-        saved = store.read(receipt)
-        announce(project, 'Ouvindo a narração: ' + line['id'])
-        report = review_media(project, 3, path, descriptor)
-        if not report['ok']:
-            # A second synthesis can fix service artifacts without changing factual text.
-            snapshot(project, 3, 'Refazer fala cuja revisão encontrou problemas.', {'line': line, 'review': report})
-            ai.creation_speech(settings, line['text'], direction + '\nCorrigir: ' + json.dumps(report, ensure_ascii=False), path)
-            saved['duration'] = movie.audio_duration(path)
-            store.atomic(receipt, saved)
-            report = review_media(project, 3, path, descriptor)
-            if not report['ok']:
-                project['narration_issues'] = report
-                raise store.Pending('A revisão da voz encontrou problemas persistentes. Ajuste a voz ou refaça a narração; o relatório está nos arquivos do projeto.')
-        line.update(audio=relative, duration=saved['duration'], review=report, direction_supported=saved.get('direction_supported'))
-        store.save(project)
-    scenes, start = [], 0.0
-    for source_scene in project['script']['scenes']:
-        scene = copy.deepcopy(source_scene)
-        selected = [v for v in lines if v['scene_id'] == scene['id']]
-        folder = store.folder(project)
-        output = folder / 'audio' / f"{scene['id']}.wav"
-        inputs, filters, labels, captions, cursor = [], [], [], [], 0.0
-        for index, line in enumerate(selected):
-            inputs += ['-i', str(store.artifact(project, line['audio']))]
-            duration = line['duration'] + line['pause_after']
-            filters.append(f'[{index}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={duration},asetpts=PTS-STARTPTS[a{index}]')
-            labels.append(f'[a{index}]')
-            captions.append({'text': line['text'], 'start': cursor, 'end': cursor + line['duration']})
-            line['timeline_start'], line['timeline_end'] = start+cursor, start+cursor+line['duration']
-            cursor += duration
-        filters.append(''.join(labels) + f'concat=n={len(labels)}:v=0:a=1[out]')
-        media.run(['ffmpeg', '-y', '-loglevel', 'error', *inputs, '-filter_complex', ';'.join(filters), '-map', '[out]', str(output)])
-        scene.update(audio=str(output.relative_to(folder)).replace('\\', '/'), duration=cursor,
-                     caption=' '.join(v['text'] for v in selected), captions=captions, timeline_start=start)
-        start += cursor
-        scenes.append(scene)
-    project['integrated'] = {'aspect': '9:16', 'scenes': scenes, 'tracks': project['script'].get('tracks', []), 'duration': start}
-    store.document(project, I, _json_doc('# Roteiro integrado\n\nFormato: 9:16; 1080×1920, 30 fps. Tempos medidos nos áudios.\n\n' + project['narration']['document'],
-                                      {'timeline': project['integrated'], 'lines': lines}))
+    voice_fingerprint = instructions.digest(json.dumps([project['voice_config'], project.get('voice_take', 0)], ensure_ascii=False, sort_keys=True))
+    if project.get('narration_voice') != voice_fingerprint:
+        for line in project['narration']['lines']:
+            for field in ('audio', 'duration', 'review', 'direction_supported', 'timeline_start', 'timeline_end'):
+                line.pop(field, None)
+        store.document(project, N, _json_doc(project['narration']['document'],
+                       {'lines': project['narration']['lines'], 'voice': project['voice_config']}))
+        project['narration_voice'] = voice_fingerprint
+    from . import creation_narration
+    creation_narration.synthesize(project, settings)
+    creation_narration.integrate(project)
+    if project.get('review_narration', False) and not previews.present_narration(project):
+        return
     project.update(stage=4, status='running')
     store.save(project)
 
@@ -457,6 +445,8 @@ def narration(project):
 def choose_asset(project, specification, kind='image'):
     catalog = project.setdefault('media_catalog', [])
     chosen = next((v for v in catalog if v['id'] == specification.get('media_id')), None)
+    if chosen and not (chosen.get('kind', 'image') in ('image', 'video') if kind == 'image' else chosen.get('kind') == 'audio'):
+        chosen = None
     if chosen and chosen.get('path') and store.artifact(project, chosen['path']).is_file():
         return chosen
     query = specification.get('visual_query') or specification.get('query') or specification.get('description') or project['theme']
@@ -517,7 +507,7 @@ def render_progress(project):
         if phase == last[1] and now - last[0] < 1:
             return
         last[:] = [now, phase]
-        project['render_progress'] = event
+        project['render_progress'] = {**event, 'stage': project['stage'], 'revision': project['revision']}
         project['message'] = f"{labels.get(phase, phase)} · {round(event['progress'] * 100)}%"
         store.save(project)
     return update
@@ -543,20 +533,33 @@ def repair_render(project, issue):
 
 
 def pilot(project, repair_attempt=0):
+    if project.get('review_narration', False) and not previews.present_narration(project):
+        return
+    from . import creation_narration
+    creation_narration.ensure_aligned(project)
     announce(project, 'Selecionando mídias e montando o piloto completo em 9:16.')
+    before_selection = copy.deepcopy(project['integrated'])
     timeline = copy.deepcopy(project['integrated'])
-    for scene in timeline['scenes']:
+    for index, scene in enumerate(timeline['scenes']):
         chosen = choose_asset(project, scene)
         scene['media'], scene['media_id'] = chosen['path'], chosen['id']
         scene['start'] = store.number(scene.get('start', 0), 0, 86400, 'Início da mídia')
+        project['integrated']['scenes'][index].update(media=chosen['path'], media_id=chosen['id'])
     tracks = []
-    for track in timeline.get('tracks', []):
+    for index, track in enumerate(timeline.get('tracks', [])):
         chosen = choose_asset(project, track, kind='audio')
+        project['integrated']['tracks'][index]['media_id'] = chosen['id']
         tracks.append({'file': chosen['path'], 'media_id': chosen['id'], 'at': track.get('at', 0),
                        'kind': track.get('kind', 'music'),
                        'volume': track.get('volume', .12), 'loop': track.get('loop', False),
                        'duration': min(track.get('duration', timeline['duration']), timeline['duration'])})
     timeline['tracks'] = tracks
+    if project['integrated'] != before_selection:
+        store.document(project, I, _json_doc('# Roteiro integrado — mídias selecionadas\nFormato 9:16. '
+                       'As mídias locais e seus identificadores são preservados nas retomadas e nas prévias.', project['integrated']))
+    timeline = previews.prepare_captions(project, timeline)
+    if timeline is None:
+        return
     try:
         timeline = movie.canonicalize(timeline, store.folder(project), check_cancel=lambda: check(project))
     except ValueError as error:
@@ -672,6 +675,14 @@ def feedback(project, text, *, remember=False, operation_id=None):
 
 
 def invalidate(project, stage):
+    if stage <= 3:
+        project['voice_take'] = project.get('voice_take', 0) + 1
+        for field in ('narration_preview', 'narration_approval', 'narration_voice', 'single_narration'):
+            project.pop(field, None)
+        project['artifacts'].pop('narration', None)
+    if stage <= 4:
+        for field in ('captions_preview', 'captions_approval', 'caption_timeline', 'render_progress'):
+            project.pop(field, None)
     for name in list(project['documents']):
         if int(name[:2]) >= stage and not (stage == 4 and name == I):
             project['documents'].pop(name)
@@ -772,7 +783,7 @@ def enqueue(cid, pid, *, niche=False):
         project = store.get(cid, pid)
         if key(project) in _active:
             raise ValueError('Este projeto já está na fila ou em execução.')
-        if project['status'] in ('waiting_feedback', 'waiting_clarification', 'waiting_references', 'done') and not niche and not project.get('pending_operation'):
+        if project['status'] in ('waiting_feedback', 'waiting_clarification', 'waiting_references', 'waiting_narration', 'waiting_captions', 'done') and not niche and not project.get('pending_operation'):
             raise ValueError('Responda à decisão pendente antes de continuar.')
         _check_slots()
         project['pending_operation'] = ({'id': uuid.uuid4().hex, 'kind': 'niche'} if niche else
@@ -812,7 +823,7 @@ def _execute_request(cid, pid):
             store.save(project)
         run(cid, pid, niche=operation['kind'] == 'niche')
         project = store.get(cid, pid)
-        if project['status'] in ('waiting_niche', 'waiting_feedback', 'waiting_clarification', 'waiting_references', 'done'):
+        if project['status'] in ('waiting_niche', 'waiting_feedback', 'waiting_clarification', 'waiting_references', 'waiting_narration', 'waiting_captions', 'done'):
             project.pop('pending_operation', None)
             store.save(project)
     except Cancelled:

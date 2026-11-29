@@ -469,13 +469,98 @@ def draw(prompt: str, image: bytes | None = None, timeout: float | None = None, 
 
 
 # Creation services use private per-user settings, independently of clip analysis.
+def _gemini_creation_speech(settings, text, direction, output):
+    import io
+    import tempfile
+    import wave
+    from pathlib import Path
+    from urllib.parse import quote
+    from . import media
+    model = quote(settings['model'].removeprefix('models/'), safe='')
+    style = ('Direção de interpretação, não pronunciar estas instruções: português brasileiro. '
+             'Leia somente o texto da próxima parte, sem acrescentar palavras. ' + direction)
+    speed = float(settings.get('speed', 1))
+    if speed != 1:
+        style += f' Ritmo desejado: {speed:g} vezes a velocidade normal, preservando todas as palavras.'
+    body = {'contents': [{'role': 'user', 'parts': [{'text': style}, {'text': text}]}],
+            'generationConfig': {'responseModalities': ['AUDIO'], 'speechConfig': {
+                'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': settings['voice']}}}}}
+    body['generationConfig'].update(settings.get('request_config', {}).get('generationConfig', {}))
+    try:
+        response = httpx.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
+                              headers={'x-goog-api-key': settings['key']}, json=body,
+                              timeout=180, follow_redirects=False)
+    except httpx.HTTPError:
+        raise AIError('Não foi possível conectar ao Gemini TTS.') from None
+    if response.status_code != 200:
+        raise AIError(f'O Gemini TTS respondeu HTTP {response.status_code}. Confira a chave do AI Studio, o modelo, a voz e a quota.')
+    try:
+        data = response.json()
+        chunks, mime = [], None
+        for candidate in data.get('candidates', [])[:1]:
+            for part in candidate.get('content', {}).get('parts', []):
+                inline = part.get('inlineData') or part.get('inline_data')
+                if not inline:
+                    continue
+                current = inline.get('mimeType') or inline.get('mime_type') or ''
+                if not current.startswith(('audio/L16', 'audio/pcm', 'audio/wav', 'audio/x-wav')) or (mime and mime != current):
+                    raise ValueError('Unexpected audio format')
+                mime = current
+                chunks.append(base64.b64decode(inline['data'], validate=True))
+        raw = b''.join(chunks)
+        if not raw or len(raw) > 40_000_000:
+            raise ValueError('Missing or oversized audio')
+        if raw.startswith(b'RIFF'):
+            with wave.open(io.BytesIO(raw), 'rb') as audio:
+                if audio.getnchannels() not in (1, 2) or audio.getsampwidth() != 2 or not 8000 <= audio.getframerate() <= 96000 or not audio.getnframes():
+                    raise ValueError('Invalid WAV')
+            wav = raw
+        else:
+            if len(raw) % 2:
+                raise ValueError('Invalid PCM')
+            rate_match = re.search(r'(?:^|;)\s*rate=(\d+)', mime or '')
+            rate = int(rate_match.group(1)) if rate_match else 24000
+            if not 8000 <= rate <= 96000:
+                raise ValueError('Invalid sample rate')
+            buffer = io.BytesIO()
+            with wave.open(buffer, 'wb') as audio:
+                audio.setnchannels(1)
+                audio.setsampwidth(2)
+                audio.setframerate(rate)
+                audio.writeframes(raw)
+            wav = buffer.getvalue()
+    except (ValueError, KeyError, TypeError, wave.Error):
+        raise AIError('O Gemini TTS não retornou áudio PCM/WAV válido.') from None
+    path = Path(output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix('.part')
+    if path.suffix.lower() == '.wav':
+        temp.write_bytes(wav)
+    else:
+        with tempfile.TemporaryDirectory(prefix='pc-tts-') as directory:
+            source, encoded = Path(directory)/'speech.wav', Path(directory)/'speech.mp3'
+            source.write_bytes(wav)
+            media.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(source), '-c:a', 'libmp3lame', '-b:a', '192k', str(encoded)], timeout=90)
+            temp.write_bytes(encoded.read_bytes())
+    temp.replace(path)
+    return {'provider': 'gemini', 'model': settings['model'], 'voice': settings['voice'],
+            'direction_supported': True, 'speed_control': 'prompt', 'format': 'wav' if path.suffix.lower() == '.wav' else 'mp3'}
+
+
 def creation_speech(settings, text, direction, output):
     from pathlib import Path
+    from .creation_voice import clean_recipe
     if not settings.get("key") or not settings.get("voice") or not settings.get("model"):
         raise ValueError("Configure o serviço, o modelo, a voz e a chave de narração na aba Criar vídeo.")
     if not isinstance(text, str) or not text.strip() or len(text) > 4096:
-        raise ValueError("Divida a narração em trechos de até 4.096 caracteres.")
+        raise ValueError("A narração integral deve ter até 4.096 caracteres nesta integração. Encurte o texto para enviá-lo inteiro em uma requisição, sem dividir a voz em trechos.")
+    recipe = clean_recipe({k: v for k, v in settings.items() if k not in ('key', 'has_key')})
+    settings = {**recipe, 'key': settings['key']}
+    direction = direction or recipe['direction']
     provider_id = settings.get("provider")
+    if provider_id == 'gemini':
+        result = _gemini_creation_speech(settings, text, direction, output)
+        return {**result, 'voice_config': recipe, 'applied_direction': direction}
     if provider_id == "openai":
         body = {"model": settings["model"], "voice": settings["voice"], "input": text,
                 "response_format": "mp3", "speed": float(settings.get("speed", 1))}
@@ -485,7 +570,10 @@ def creation_speech(settings, text, direction, output):
     elif provider_id == "elevenlabs":
         from urllib.parse import quote
         voice_settings = {k: float(settings[k]) for k in ("stability", "similarity_boost", "style", "speed") if k in settings}
+        if 'use_speaker_boost' in settings:
+            voice_settings['use_speaker_boost'] = settings['use_speaker_boost']
         body = {"text": text, "model_id": settings["model"], "voice_settings": voice_settings}
+        body.update(settings.get('request_config', {}))
         url = "https://api.elevenlabs.io/v1/text-to-speech/" + quote(settings["voice"], safe="")
         headers = {"xi-api-key": settings["key"]}
     else:
@@ -499,17 +587,24 @@ def creation_speech(settings, text, direction, output):
     if not result.headers.get("content-type", "").startswith(("audio/", "application/octet-stream")) or not result.content:
         raise AIError("O serviço de narração não retornou um arquivo de áudio.")
     if len(result.content) > 40_000_000:
-        raise AIError("O áudio recebido excede o tamanho permitido para um trecho.")
+        raise AIError("O áudio recebido excede o tamanho permitido para a narração integral.")
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".part")
     temp.write_bytes(result.content)
     temp.replace(path)
     return {"provider": provider_id, "model": settings["model"], "voice": settings["voice"],
-            "direction_supported": provider_id == "openai" and settings["model"] not in ("tts-1", "tts-1-hd")}
+            "direction_supported": provider_id == "openai" and settings["model"] not in ("tts-1", "tts-1-hd"),
+            "voice_config": recipe, "applied_direction": direction if provider_id == 'openai' and settings['model'] not in ('tts-1', 'tts-1-hd') else ''}
 
 
 def creation_voices(settings):
+    if settings.get('provider') == 'gemini':
+        return [{'id': name, 'name': name} for name in (
+            'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe',
+            'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib',
+            'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima',
+            'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat')]
     if settings.get("provider") == "openai":
         return [{"id": voice, "name": voice} for voice in
                 ("alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer", "verse", "marin", "cedar")]

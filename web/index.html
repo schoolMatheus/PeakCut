@@ -948,6 +948,28 @@ dialog[open]{animation:fadein .16s ease}
 @media (max-width:480px){.utabs .tabbtn svg{display:none}}
 @media (max-width:360px){.utabs .tabbtn{font-size:12px;gap:6px;padding:0 6px}}
 .creation-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:32px;max-width:1300px}
+.creation-workspace{max-width:1100px}
+.creation-submenu{display:flex;gap:8px;overflow-x:auto;padding-bottom:16px;margin-bottom:20px;border-bottom:1px solid var(--line)}
+.creation-submenu .btn{flex:none;white-space:nowrap}
+.creation-submenu .btn.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+.creation-progress{margin:20px 0 28px}
+.creation-progress-heading{display:flex;justify-content:space-between;gap:16px;margin-bottom:10px;overflow-wrap:anywhere}
+.creation-progress-heading strong{font-size:16px;font-weight:500;flex:none}
+.creation-meter{height:8px;overflow:hidden;background:var(--muted);border-radius:4px}
+.creation-meter>span{display:block;height:100%;background:var(--brand);transition:width .2s ease}
+.creation-progress .help{margin-top:8px}.creation-progress .creation-progress-note{margin-top:4px;color:var(--dim)}
+.creation-pane[hidden]{display:none}.creation-pane h2{font-size:20px;font-weight:500}
+.creation-pane .creation-form{max-width:900px}.creation-pane .row{flex-wrap:wrap}
+.creation-pane audio{display:block;width:min(100%,480px);margin-top:12px}
+.creation-form input[type="checkbox"]{width:auto}
+.creation-workspace input[type="checkbox"]{accent-color:var(--brand)}
+.creation-voice-controls{display:grid;gap:16px;margin:20px 0}
+.creation-review-preview{border:1px solid var(--line);border-radius:var(--r);padding:20px;margin:20px 0}
+.creation-review-preview audio{display:block;width:min(100%,600px);margin:12px 0}
+.creation-caption-still{display:block;aspect-ratio:9/16;object-fit:contain;width:min(100%,270px);margin:16px 0}
+.creation-caption-options{max-width:700px}.creation-review-preview textarea{width:100%}
+.creation-pane pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){.creation-meter>span{transition:none}}
 .creation-main,.creation-side{min-width:0}.creation-form{display:grid;gap:16px;margin:20px 0}
 .creation-form input,.creation-form textarea,.creation-form select,.creation-controls input,.creation-feedback textarea{width:100%}
 .creation-side{border-left:1px solid var(--line);padding-left:24px}.creation-side h3{font-size:16px;font-weight:500}
@@ -992,7 +1014,7 @@ dialog[open]{animation:fadein .16s ease}
 <script src="/assets/pt-br.js?v=20261118-2"></script>
 <script src="/assets/i18n.js?v=20261118-2"></script>
 <script src="/assets/gradient-ascii.js"></script>
-<script src="/assets/creation.js?v=20261127-3"></script>
+<script src="/assets/creation.js?v=20261128-4"></script>
 <script>
 /* ============================================================ helpers */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1428,7 +1450,6 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
     nav("library", navIc("film", "library"), i18n.t("All videos"), (() => { const w = S.jobs.filter(j => ["queued", "running"].includes(j.status)).length;
       return w ? `<span class="working" title="${i18n.html("{0} working now", w)}"><i></i>${i18n.html("{0} working", w)}</span>` : S.jobs.length ? `<span class="count">${S.jobs.length}</span>` : ""; })()) +
     nav("editor", navIc("scissors", "editor"), i18n.t("Clip editor")) +
-    nav("create", ic("plus"), i18n.t("Create video")) +
     nav("social", navIc("plug", "social"), i18n.t("Social networks")) +
     `<h4><span>${i18n.html("Creators")}</span></h4>` +
     S.creators.map(c => nav("c:" + c.id, cav(c), c.name,
@@ -1445,7 +1466,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       <button class="icon-btn bell" data-act="bell" title="${i18n.html("Notifications")}" aria-label="${i18n.html("Notifications{0}", S.status.unread ? i18n.t(", {0} new", S.status.unread) : "")}" aria-haspopup="dialog">${ic("bell")}${S.status.unread ? `<span class="dotn">${S.status.unread > 9 ? "9+" : S.status.unread}</span>` : ""}</button></div>` : ""));
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
-  let title = {overview:i18n.t("Home"), library:i18n.t("All videos"), editor:i18n.t("Clip editor"), create:i18n.t("Create video"), social:i18n.t("Social networks"), settings:i18n.t("Settings"), usage:i18n.t("AI usage")}[S.view] || "", sub = "", act = "";
+  let title = {overview:i18n.t("Home"), library:i18n.t("All videos"), editor:i18n.t("Clip editor"), social:i18n.t("Social networks"), settings:i18n.t("Settings"), usage:i18n.t("AI usage")}[S.view] || "", sub = "", act = "";
   if (S.view === "social") sub = i18n.t("Connect your accounts to publish clips.");
   if (S.view === "usage") sub = i18n.t("What the AI has been used for.");
   if (S.view === "overview") {
@@ -1461,7 +1482,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
     pic = cav(c);
     subHtml = statusBadge(c);
     const nJobs = S.jobs.filter(j => j.creator === c.id).length, nLog = (c.log || []).length;
-    tabs = [["clips", i18n.t("Clips"), "scissors", nJobs], ["setup", i18n.t("Setup"), "cog", 0], ["activity", i18n.t("Activity"), "clock", nLog]].map(([k, l, i, n]) =>
+    tabs = [["clips", i18n.t("Clips"), "scissors", nJobs], ["create", i18n.t("Create video"), "plus", 0], ["setup", i18n.t("Setup"), "cog", 0], ["activity", i18n.t("Activity"), "clock", nLog]].map(([k, l, i, n]) =>
       `<button class="tabbtn ${S.ctab === k ? "on" : ""}" data-act="tab" data-t="${k}" role="tab" aria-selected="${S.ctab === k}">${ic(i)}${l}${n ? `<span class="n">${n > 99 ? "99+" : n}</span>` : ""}</button>`).join("");
     act = c.live_job ? `<button class="btn danger" data-act="stoplive" data-j="${esc(c.live_job)}">${ic("stop")}${i18n.html("Stop recording")}</button>`
                      : `<button class="btn primary" data-act="golive"><span class="rdot"></span>${liveOn(c).length ? i18n.t("Record live stream") : i18n.t("Start recording")}</button>`;
@@ -1482,13 +1503,13 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   const aiBar = !toolBar && S.status.ai?.problem && me?.is_admin && S.view !== "settings" ? `<div class="vb" role="status">${ic("warn")}<span><b>${i18n.html("The AI isn't answering.")}</b> ${i18n.html("{0} Until then, clips are picked by loudness.", esc(i18n.detail(S.status.ai.problem)))}</span><button class="btn sm primary" data-act="go" data-v="settings" data-tab="ai">${i18n.html("Open AI settings")}</button></div>` : "";
   const diskBar = !toolBar && S.status.disk_full && S.view !== "settings" ? `<div class="vb" role="alert">${ic("warn")}<span><b>${i18n.html("The drive PeakCut saves to is almost full, so it can't take new videos.")}</b> ${i18n.html("Free up space on it, or move PeakCut's folder to a bigger drive.")}</span>${me?.is_admin ? `<button class="btn sm primary" data-act="go" data-v="settings" data-tab="storage">${i18n.html("Open Storage")}</button>` : ""}</div>` : "";
   put($("#vbanner"), toolBar ? toolBar : diskBar ? diskBar : aiBar ? aiBar : upBar ? upBar : me && me.verified === false ? `<div class="vb" role="status">${ic("warn")}<span>${i18n.html("Confirm your email to start clipping. We sent a link to")} <b>${esc(me.email)}</b>.</span><button class="btn sm" data-act="resendverify">${i18n.html("Send a new link")}</button></div>`
-    : kk && kk.ready === false && S.view !== "usage" && S.view !== "editor" && S.view !== "create" ? `<div class="vb" role="status">${ic("bolt")}<span>${me?.is_admin ? i18n.t("Add your AI key to let the AI pick clips and write titles. Until then, clips are picked by loudness.") : i18n.t("The AI isn't set up on this server yet, so clips are picked by loudness.")}</span>${me?.is_admin && S.view !== "settings" ? `<button class="btn sm primary" data-act="go" data-v="settings" data-tab="ai">${ic("plus")}${i18n.html("Add AI key")}</button>` : ""}</div>` : "");
+    : kk && kk.ready === false && S.view !== "usage" && S.view !== "editor" && !(c && S.ctab === "create") ? `<div class="vb" role="status">${ic("bolt")}<span>${me?.is_admin ? i18n.t("Add your AI key to let the AI pick clips and write titles. Until then, clips are picked by loudness.") : i18n.t("The AI isn't set up on this server yet, so clips are picked by loudness.")}</span>${me?.is_admin && S.view !== "settings" ? `<button class="btn sm primary" data-act="go" data-v="settings" data-tab="ai">${ic("plus")}${i18n.html("Add AI key")}</button>` : ""}</div>` : "");
   put($("#tpic"), pic); $("#tpic").classList.toggle("live", !!(c && (c.live_job || liveOn(c).length)));
   put($("#utabs"), tabs); moveInd(); $(".topbar").classList.toggle("tabbed", !!tabs);
   put($("#title"), `<span>${esc(title)}</span>`); put($("#subtitle"), subHtml ?? esc(sub)); put($("#actions"), act + i18n.toggleButton(true));
 }
 
-const ROUTES = {overview: "", library: "videos", editor: "editor", create: "create", social: "social", settings: "settings", usage: "usage"};
+const ROUTES = {overview: "", library: "videos", editor: "editor", social: "social", settings: "settings", usage: "usage"};
 function pathFor(v, tab) {
   if (v.startsWith("c:")) return `/app/creators/${encodeURIComponent(v.slice(2))}${tab && tab !== "clips" ? "/" + tab : ""}`;
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
@@ -1496,7 +1517,7 @@ function pathFor(v, tab) {
   return "/app" + (ROUTES[v] ? "/" + ROUTES[v] : "");
 }
 function fromPath(path) {
-  const m = path.match(/^\/app\/creators\/([^/]+)(?:\/(setup|activity|clips))?\/?$/);
+  const m = path.match(/^\/app\/creators\/([^/]+)(?:\/(setup|activity|clips|create))?\/?$/);
   if (m) return ["c:" + decodeURIComponent(m[1]), m[2] || "clips"];
   const st = path.match(/^\/app\/settings(?:\/(ai|subscription|profile|security|apps|storage|language|censorship))?\/?$/);
   if (st) return st[1] === "apps" ? ["social", null] : ["settings", st[1] || null];
@@ -1538,7 +1559,6 @@ function go(v, tab, fromHistory) {
   if (v === "overview") view.innerHTML = `<div id="ov"></div>`;
   else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
   else if (v === "editor") view.innerHTML = `<div id="editor-picker"></div><div id="editor-panel"></div>`;
-  else if (v === "create") { view.innerHTML = `<div id="creation-panel"></div>`; window.PeakCutCreation.mount(); }
   else if (v === "social") view.innerHTML = `<div id="social" class="set-body"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v === "usage") { view.innerHTML = `<div id="usage"></div>`; loadUsage(); }
@@ -1555,10 +1575,11 @@ function setTab(t) {
   S.ctab = t;
   if (S.view.startsWith("c:")) remember(S.view, t, "replace");
   drawShell();
-  $("#cbody").innerHTML = t === "clips" ? `<div id="live"></div><div id="add"></div><div id="jobs"></div>` : t === "setup" ? `<div id="cform"></div>` : `<div id="clog"></div>`;
+  $("#cbody").innerHTML = t === "clips" ? `<div id="live"></div><div id="add"></div><div id="jobs"></div>` : t === "create" ? `<div id="creation-panel"></div>` : t === "setup" ? `<div id="cform"></div>` : `<div id="clog"></div>`;
   if ($("#stream")) $("#stream").style.display = t === "clips" ? "" : "none";
   if (t === "clips") drawAdd("compact");
   if (t === "setup") drawCreatorForm();
+  if (t === "create") window.PeakCutCreation.mount(creatorId());
   render();
 }
 
@@ -3752,7 +3773,7 @@ function render() {
   if (S.view === "editor") drawEditorPage();
   else if (D.jid) drawClipEditor(false);
   updateStyleLabels();
-  if (S.view === "create") window.PeakCutCreation.refresh(S.creation);
+  if (creatorId() && S.ctab === "create") window.PeakCutCreation.refresh(S.creation);
 }
 async function tick() {
   try {

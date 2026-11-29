@@ -87,6 +87,7 @@ class Format(Data):
     fps: Literal[30] = 30
     durationInFrames: Length
     safeAreaProfile: Literal['shorts-default-v1'] = 'shorts-default-v1'
+    captionStyle: Literal['segment_v1', 'bounce', 'hype', 'clean'] = 'segment_v1'
 
 
 class Transition(Data):
@@ -146,6 +147,8 @@ class Timeline(Data):
                     if track.layer == 0:
                         coverage.append((clip.startFrame, end))
                 if track.type == 'captions':
+                    if self.format.captionStyle != 'segment_v1' and not clip.words:
+                        raise ValueError(f'{clip.id}: o estilo de legenda exige alinhamento real por palavra.')
                     if clip.styleId == 'karaoke_v1' and not clip.words:
                         raise ValueError(f'{clip.id}: karaokê exige timestamps por palavra.')
                     previous = clip.startFrame
@@ -202,6 +205,7 @@ def capabilities():
     return {'schemaVersion': '2.0', 'renderer': 'ffmpeg_remotion', 'fps': 30, 'aspect': '9:16',
             'motions': list(MOTIONS), 'transitions': list(TRANSITIONS), 'templates': list(TEMPLATES),
             'caption_styles': list(STYLES), 'karaoke_requires_word_alignment': True,
+            'native_caption_styles': ['bounce', 'hype', 'clean'],
             'safe_area': {'left': .10, 'right': .10, 'top': .12, 'bottom': .20}}
 
 
@@ -276,9 +280,29 @@ def migrate(legacy):
                            'text': overlay['text'], 'templateId': overlay.get('template_id', 'title_pop_v1'),
                            'position': {'x': overlay.get('x', .5), 'y': overlay.get('y', .2)},
                            'startFrame': start+at, 'durationInFrames': length})
-        # These are segment timings measured from speech, not invented word alignment.
+        # Native PeakCut styles use actual speech alignment, never estimated word times.
+        aligned = scene.get('caption_words')
+        if legacy.get('caption_style', 'segment_v1') != 'segment_v1' and aligned:
+            words = []
+            previous = start
+            for word in aligned:
+                a = max(start, start + round(_seconds(word['s'], 0, scene['duration']) * 30))
+                b = min(end, start + math.ceil(_seconds(word['e'], 0, scene['duration']) * 30))
+                a = max(previous, a)
+                if b <= a:
+                    continue
+                words.append({'text': str(word['w']), 'startFrame': a, 'endFrame': b})
+                previous = b
+            for offset in range(0, len(words), 300):
+                group = words[offset:offset+300]
+                begin, finish = group[0]['startFrame'], group[-1]['endFrame']
+                captions.append({'id': f'CAP-{len(captions)+1:04d}', 'sceneId': sid,
+                                 'text': ' '.join(v['text'] for v in group), 'startFrame': begin,
+                                 'durationInFrames': finish-begin, 'styleId': 'karaoke_v1',
+                                 'words': group, 'position': {'x': .5, 'y': .72}})
+        # Older projects retain their measured segment captions unchanged.
         parts = scene.get('captions') or [{'start': 0, 'end': scene['duration'], 'text': scene.get('caption', '')}]
-        for part in parts:
+        for part in ([] if aligned and legacy.get('caption_style', 'segment_v1') != 'segment_v1' else parts):
             if not part.get('text'):
                 continue
             a, b = _seconds(part['start'], 0, scene['duration']), _seconds(part['end'], 0, scene['duration'])
@@ -288,7 +312,7 @@ def migrate(legacy):
             captions.append({'id': f'CAP-{len(captions)+1:04d}', 'sceneId': sid,
                              'text': part['text'], 'startFrame': begin, 'durationInFrames': max(1, finish-begin),
                              'position': {'x': .5, 'y': .72}})
-        if scene.get('audio'):
+        if scene.get('audio') and not legacy.get('narration_audio'):
             voice.append({'id': f'VOICE-{index+1:03d}', 'sceneId': sid, 'assetId': asset(scene['audio'], 'audio'),
                           'startFrame': start, 'durationInFrames': end-start,
                           'audioStartSeconds': precise_starts[index], 'audioDurationSeconds': float(scene['duration'])})
@@ -298,6 +322,10 @@ def migrate(legacy):
                 {'id': f'ORIGINAL-{index}', 'assetId': clip['assetId'], 'startFrame': start,
                  'durationInFrames': end-start, 'sourceInSeconds': clip['sourceInSeconds'],
                  'gainDb': max(-80, 20*math.log10(original)), 'loop': True}]})
+    if legacy.get('narration_audio'):
+        voice = [{'id': 'VOICE-MASTER', 'assetId': asset(legacy['narration_audio'], 'audio'),
+                  'startFrame': 0, 'durationInFrames': total,
+                  'audioStartSeconds': 0, 'audioDurationSeconds': cursor}]
     tracks.insert(0, {'id': 'visual', 'type': 'video', 'clips': clips})
     if titles: tracks.append({'id': 'titles', 'type': 'text', 'layer': 1, 'clips': titles})
     if captions: tracks.append({'id': 'captions', 'type': 'captions', 'layer': 2, 'clips': captions})
@@ -316,7 +344,7 @@ def migrate(legacy):
                                   'gainDb': max(-80, 20*math.log10(volume)) if volume else -80,
                                   'loop': bool(track.get('loop', False)),
                                   'fadeInFrames': min(3, duration), 'fadeOutFrames': min(6, duration)}]})
-    return {'schemaVersion': '2.0', 'format': {'durationInFrames': total},
+    return {'schemaVersion': '2.0', 'format': {'durationInFrames': total, 'captionStyle': legacy.get('caption_style', 'segment_v1')},
             'assets': assets, 'tracks': tracks, 'transitions': transitions}
 
 

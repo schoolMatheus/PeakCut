@@ -33,13 +33,15 @@ PROCEDIMENTO
 
 5. Crie e salve “03_direcao_narracao.md”, incluindo o texto limpo e a versão anotada.
 
-6. Gere a narração com o provedor de voz configurado. Traduza as instruções para os controles efetivamente suportados pela API.
+6. Gere TODO o texto da narração em UMA ÚNICA requisição ao provedor, usando UMA SÓ voz e uma receita de configuração para o vídeo inteiro. Os IDs de fala e as diretrizes por cena servem para organização e sincronização, nunca para fazer requisições separadas. Traduza as instruções para os controles efetivamente suportados pela API.
+
+É proibido sintetizar falas ou cenas separadamente e concatenar seus áudios para formar a narração. A prévia e o vídeo devem usar o mesmo arquivo integral retornado nessa única requisição. Se o texto exceder o limite da integração, registre a pendência e solicite encurtamento do roteiro ou uma integração com capacidade suficiente; nunca divida a síntese automaticamente.
 
 Não presuma que todos os serviços compreendem SSML, emoções ou pausas da mesma maneira. Registre limitações e ajustes necessários.
 
 Se faltar uma configuração indispensável, preserve os documentos e solicite somente a configuração pendente, sem pedir que o usuário exponha chaves no chat.
 
-7. Ouça os áudios gerados. Verifique pronúncia, naturalidade, pausas, palavras ausentes, repetições e fidelidade ao texto. Regere apenas os trechos que precisarem de correção.
+7. Ouça a narração integral. Verifique consistência do timbre, pronúncia, naturalidade, pausas, palavras ausentes, repetições e fidelidade ao texto. Se precisar de correção, apresente o problema e permita solicitar uma nova tomada COMPLETA, em outra requisição única. Nunca substitua trechos nem una tomadas diferentes. Uma falha de conexão ou resultado incerto deve parar a tentativa e pedir uma nova prévia explícita, sem repetição automática.
 
 8. Meça as durações reais e incorpore a narração ao roteiro.
 
@@ -49,15 +51,18 @@ Integre falas e pausas à timeline canônica. O backend converte os tempos medid
 
 Para legendas animadas, use timestamps reais por palavra ou segmento, obtidos do provedor quando fornecidos, de alinhamento ou de transcrição disponíveis no sistema. Não trate estimativas por quantidade de caracteres como alinhamento por palavra. Sem alinhamento confiável, use um estilo por segmento suportado ou registre a pendência de sincronização.
 
-Vincule os IDs das falas aos arquivos de áudio, às legendas e às cenas. Atualize entradas visuais, destaques, efeitos e transições sem perder o tempo da narração. Registre os intervalos que controlarão o ducking da música e eventuais entradas de áudio original. O áudio final será mixado uma única vez pelo FFmpeg; Remotion consome a mesma referência temporal para compor os elementos visuais.
+Vincule os IDs das falas aos intervalos no único áudio integral, às legendas e às cenas. Alinhe as cenas e legendas ao áudio real depois da aprovação da voz. Atualize entradas visuais, destaques, efeitos e transições sem recortar, concatenar ou ressintetizar a voz. Registre os intervalos que controlarão o ducking da música e eventuais entradas de áudio original. O áudio final será mixado uma única vez pelo FFmpeg, mantendo uma faixa contínua de narração; Remotion consome a mesma referência temporal para compor os elementos visuais.
 
 ENTREGÁVEIS
 
 Além de “03_direcao_narracao.md”, salve:
-- Arquivos de áudio identificados por trecho.
+- Um único arquivo de narração integral por tomada, com hash, receita e registro da requisição única.
 - “03_roteiro_integrado.md”, preservando o roteiro anterior.
 - Dados estruturados de sincronização de fala/legenda e plano temporal atualizado, no contrato solicitado pelo backend, com unidades e origem dos timestamps.
 
 No roteiro integrado, mostre exatamente onde cada fala começa e termina, qual arquivo a contém, quais imagens a acompanham e como música, efeitos, transições e silêncios se comportam durante a fala.
 
 Ajuste os tempos das cenas às durações reais. Não acelere artificialmente toda a voz apenas para encaixá-la em uma estimativa inicial.
+
+ATUALIZAÇÃO — PRÉVIA E RECEITAS DE VOZ
+Quando a revisão da narração estiver habilitada, apresentar o áudio integral real ao usuário e aguardar sua aprovação antes da montagem. Nunca simular essa aprovação. Permitir nova tomada com a mesma receita ou a escolha de uma voz favorita. Registrar a receita efetivamente aplicada (serviço, modelo, voz, velocidade, direção e JSON suportado), as diretrizes por fala e os hashes do áudio. Se o usuário pedir para salvar a voz aprovada, guardar essa receita completa no canal, sem chaves ou credenciais. Uma receita reutilizada não garante áudio idêntico em modelos generativos. Alterar fala, voz ou configurações invalida a aprovação anterior.

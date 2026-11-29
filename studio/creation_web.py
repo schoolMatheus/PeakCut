@@ -252,25 +252,64 @@ def read_source(url):
 
 
 def search_google(query, settings, *, images=False):
+    provider = settings.get('provider', 'serpapi')
+    labels = {'serpapi': 'SerpAPI', 'tavily': 'Tavily', 'scrapedo': 'Scrape.do'}
+    if provider not in labels:
+        raise Pending('Escolha um serviço de pesquisa disponível no PeakCut.')
     if not settings.get('key'):
-        raise Pending('Configure a chave de pesquisa Google (SerpAPI) na aba Criar vídeo.')
+        raise Pending('Configure a chave de pesquisa do ' + labels[provider] + ' na aba Criar vídeo.')
     try:
-        response = httpx.get('https://serpapi.com/search', params={
-            'engine': 'google_images' if images else 'google', 'q': query, 'api_key': settings['key'],
-            'hl': 'pt', 'num': 10}, timeout=35, follow_redirects=False)
+        if provider == 'tavily':
+            response = httpx.post('https://api.tavily.com/search',
+                headers={'Authorization': 'Bearer ' + settings['key']},
+                json={'query': query, 'max_results': 10, 'include_images': images,
+                      'include_image_descriptions': images, 'include_answer': False}, timeout=35, follow_redirects=False)
+        elif provider == 'scrapedo':
+            response = httpx.get('https://api.scrape.do/plugin/google/search',
+                params={'token': settings['key'], 'q': query, 'hl': 'pt'}, timeout=35, follow_redirects=False)
+        else:
+            response = httpx.get('https://serpapi.com/search', params={
+                'engine': 'google_images' if images else 'google', 'q': query, 'api_key': settings['key'],
+                'hl': 'pt', 'num': 10}, timeout=35, follow_redirects=False)
         if response.status_code != 200:
-            raise Pending(f'A pesquisa Google respondeu HTTP {response.status_code}. Confira a configuração do serviço.')
+            raise Pending(f'O serviço {labels[provider]} respondeu HTTP {response.status_code}. Confira a chave e a disponibilidade da conta.')
+        if len(response.content) > MAX_PAGE:
+            raise Pending('A resposta do serviço de busca excedeu o tamanho permitido.')
         data = response.json()
     except httpx.HTTPError:
-        raise Pending('Não foi possível conectar ao serviço de pesquisa Google.') from None
+        raise Pending('Não foi possível conectar ao serviço de pesquisa ' + labels[provider] + '.') from None
+    except ValueError:
+        raise Pending('O serviço de pesquisa retornou uma resposta inválida.') from None
+    if not isinstance(data, dict):
+        raise Pending('O serviço de pesquisa retornou uma resposta inválida.')
     if data.get('error'):
         raise Pending('O serviço de pesquisa recusou a consulta. Confira sua chave e a disponibilidade da conta.')
-    if images:
-        return [{'url': v.get('original'), 'source': v.get('link') or v.get('source'),
-                 'description': v.get('title') or '', 'usage': 'unverified', 'kind': 'image'}
-                for v in data.get('images_results', []) if v.get('original')]
-    return [{'url': v['link'], 'title': v.get('title', ''), 'snippet': v.get('snippet', '')}
-            for v in data.get('organic_results', []) if v.get('link')]
+    rows = data.get(('images' if images else 'results') if provider == 'tavily' else
+                    ('inline_images' if provider == 'scrapedo' else 'images_results') if images else 'organic_results', [])
+    if not isinstance(rows, list):
+        raise Pending('O serviço de pesquisa retornou resultados inválidos.')
+    output = []
+    for row in rows[:50]:
+        if not isinstance(row, dict):
+            continue
+        if isinstance(row.get('url'), str) and provider == 'tavily':
+            url = row['url']
+        else:
+            url = row.get('original' if images else 'link')
+        if not isinstance(url, str):
+            continue
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            continue
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            continue
+        item = ({'url': url, 'source': row.get('link') or row.get('source') or url,
+                 'description': row.get('description') or row.get('title') or '', 'usage': 'unverified', 'kind': 'image'} if images else
+                {'url': url, 'title': row.get('title') or '', 'snippet': row.get('content' if provider == 'tavily' else 'snippet') or ''})
+        if all(isinstance(v, str) and settings['key'] not in v for v in item.values()):
+            output.append(item)
+    return output
 
 
 def search_youtube(query, limit=6):

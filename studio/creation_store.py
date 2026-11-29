@@ -15,12 +15,14 @@ LOCK = threading.RLock()
 ID = re.compile(r'v[a-f0-9]{20}')
 DOC = re.compile(r'0[1-5]_[a-z_]+\.md')
 BUSY = {'queued', 'running'}
+SEARCH_PROVIDERS = {'serpapi': 'SerpAPI', 'tavily': 'Tavily', 'scrapedo': 'Scrape.do'}
 
 
 def atomic(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    # Repeating a review's hash in the temporary name exceeds Windows' path limit.
+    temp = path.with_name(uuid.uuid4().hex + '.tmp')
     with LOCK:
         temp.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
         for attempt in range(8):
@@ -88,6 +90,8 @@ def get(cid, pid):
 
 
 def create(cid, body):
+    from .creation_voice import clean_recipe
+    from .render import STYLES
     theme = str(body.get('theme') or '').strip()
     if not theme or len(theme) > 2000:
         raise ValueError('Informe um tema com até 2.000 caracteres.')
@@ -98,13 +102,22 @@ def create(cid, body):
     if not isinstance(refs, list) or len(refs) > 80 or any(not isinstance(v, str) or len(v) > 2000 for v in refs):
         raise ValueError('Informe até 80 referências, uma por linha.')
     preferences = memory_snapshot(cid)
+    style = body.get('caption_style', creators.get(cid).get('style', 'bounce'))
+    if style not in STYLES:
+        raise ValueError('Escolha um estilo de legenda disponível no PeakCut.')
+    for flag in ('review_narration', 'review_captions'):
+        if flag in body and type(body[flag]) is not bool:
+            raise ValueError('A opção de revisão deve ser sim ou não.')
     project = {'id': 'v' + uuid.uuid4().hex[:20], 'creator': cid, 'user': ctx.uid(),
                'theme': theme, 'duration': duration, 'references': refs, 'aspect': '9:16',
                'platform': str(body.get('platform') or 'YouTube Shorts')[:100],
                'brief': str(body.get('brief') or '')[:10000], 'memory': preferences,
                'created': time.time(), 'stage': 1, 'status': 'ready' if preferences.get('confirmed') else 'waiting_niche',
                'message': '', 'documents': {}, 'history': [], 'feedback': [], 'artifacts': {},
-               'metrics': [], 'revision': 0, 'approved_revision': None, 'allow_fewer': False}
+               'metrics': [], 'revision': 0, 'approved_revision': None, 'allow_fewer': False,
+               'voice_config': clean_recipe(body['voice_config']) if body.get('voice_config') is not None else None,
+               'caption_style': style, 'review_narration': body.get('review_narration', True),
+               'review_captions': body.get('review_captions', True)}
     folder(project).mkdir(parents=True, exist_ok=False)
     return save(project)
 
@@ -123,11 +136,53 @@ def list_projects(cid=None):
     return sorted(out, key=lambda p: p['created'], reverse=True)
 
 
+def progress(project):
+    """Equal stage weights, advanced only by recorded work, never a timer."""
+    stage = max(1, min(5, int(project.get('stage', 1))))
+    status = project.get('status', 'ready')
+    percent = (stage - 1) * 20
+    if status == 'done':
+        percent = 100
+    elif status == 'waiting_niche':
+        percent = 0
+    elif stage == 1:
+        percent = min(20, max(0, project.get('source_count', 0))) * .7
+    elif stage == 3:
+        if '03_direcao_narracao.md' in project.get('documents', {}):
+            percent += 4
+        lines = project.get('narration', {}).get('lines', [])
+        master = project.get('single_narration')
+        if master:
+            if master.get('state') == 'complete' and master.get('review', {}).get('ok') is True:
+                percent += 14 if project.get('review_narration') else 16
+        elif lines:
+            completed = sum(bool(v.get('audio')) and v.get('review', {}).get('ok') is True for v in lines)
+            percent += (14 if project.get('review_narration') else 16) * completed / len(lines)
+        if status == 'waiting_narration':
+            percent = 58
+    elif stage in (4, 5):
+        caption_preview = stage == 4 and bool(project.get('captions_preview'))
+        if caption_preview:
+            percent = 64
+        event = project.get('render_progress') or {}
+        if event.get('stage') == stage and event.get('revision') == project.get('revision'):
+            value = float(event.get('progress', 0))
+            if math.isfinite(value):
+                percent += (14 if caption_preview else 18) * max(0, min(1, value))
+        elif stage == 4 and status == 'pending' and project.get('artifacts', {}).get('pilot') and '04_revisao_piloto.md' in project.get('documents', {}):
+            percent = 78
+        if stage == 4 and status in ('waiting_feedback', 'waiting_clarification'):
+            percent = 80
+    return {'percent': round(percent), 'stage': stage,
+            'label': ['Pesquisa', 'Roteiro', 'Narração', 'Montagem e revisão', 'Exportação'][stage - 1]}
+
+
 def public(project):
     keys = ('id', 'creator', 'theme', 'duration', 'aspect', 'platform', 'created', 'updated', 'stage',
             'status', 'message', 'documents', 'revision', 'approved_revision', 'artifacts', 'questions',
-            'source_count', 'feedback', 'metrics', 'history', 'niche_proposal')
-    return {key: copy.deepcopy(project[key]) for key in keys if key in project}
+            'source_count', 'feedback', 'metrics', 'history', 'niche_proposal', 'voice_config', 'caption_style',
+            'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval')
+    return {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
 
 
 def document(project, name, text):
@@ -175,6 +230,7 @@ def memory_snapshot(cid):
 
 
 def save_memory(cid, body):
+    from .creation_voice import clean_recipe, RECIPE_FIELDS
     with LOCK:
         old = memory(cid)
         value = copy.deepcopy(old)
@@ -191,7 +247,36 @@ def save_memory(cid, body):
                 for item in items:
                     if not isinstance(item, dict):
                         raise ValueError('Item de memória inválido.')
-                    entry = {k: str(item[k])[:4000] for k in allowed if k in item}
+                    if key == 'voices':
+                        recipe = copy.deepcopy(item.get('voice_config') or {k: v for k, v in item.items() if k in RECIPE_FIELDS})
+                        for numeric in ('speed', 'stability', 'similarity_boost', 'style'):
+                            if isinstance(recipe, dict) and numeric in recipe and isinstance(recipe[numeric], str):
+                                recipe[numeric] = number(recipe[numeric], .25 if numeric == 'speed' else 0, 4 if numeric == 'speed' else 1, numeric)
+                        recipe = clean_recipe(recipe)
+                        entry = {**recipe, 'voice_config': recipe, 'name': str(item.get('name', recipe['voice']))[:160],
+                                 'id': str(item.get('id') or uuid.uuid4().hex)[:80]}
+                        examples = item.get('direction_examples', [])
+                        if not isinstance(examples, list) or len(examples) > 300:
+                            raise ValueError('Diretrizes de voz inválidas.')
+                        entry['direction_examples'] = []
+                        for example in examples:
+                            if not isinstance(example, dict) or not isinstance(example.get('direction'), str) or len(example['direction']) > 20000:
+                                raise ValueError('Diretriz da voz inválida.')
+                            entry['direction_examples'].append({'scene_id': str(example.get('scene_id', ''))[:80],
+                                'direction': example['direction'], 'pause_after': number(example.get('pause_after', 0), 0, 5, 'Pausa')})
+                        if item.get('sample'):
+                            sample = item['sample']
+                            if not isinstance(sample, dict):
+                                raise ValueError('Amostra da voz inválida.')
+                            source_project = get(str(sample.get('creator', '')), str(sample.get('project', '')))
+                            path = artifact(source_project, sample.get('audio', ''))
+                            if not path.is_file() or path.suffix not in ('.wav', '.mp3'):
+                                raise ValueError('A amostra da voz não está disponível.')
+                            entry['sample'] = {k: sample[k] for k in ('creator', 'project', 'audio', 'sha256')}
+                        if len(json.dumps(entry, ensure_ascii=False)) > 1000000:
+                            raise ValueError('A receita da voz excede o tamanho permitido.')
+                    else:
+                        entry = {k: str(item[k])[:4000] for k in allowed if k in item}
                     if key == 'preferences' and entry.get('status', 'declared') not in ('declared', 'confirmed', 'inferred'):
                         raise ValueError('Situação da preferência inválida.')
                     entry.update(at=time.time(), source=entry.get('source', 'user'))
@@ -223,16 +308,34 @@ def _stored_settings():
     for section in ('search', 'voice', 'review'):
         defaults[section].update(saved.get(section) or {})
     defaults['max_context_chars'] = saved.get('max_context_chars', defaults['max_context_chars'])
+    search = defaults['search']
+    provider = search.get('provider', 'serpapi')
+    if provider not in SEARCH_PROVIDERS:
+        raise ValueError('Escolha SerpAPI, Tavily ou Scrape.do para a pesquisa.')
+    keys = {k: v for k, v in (search.get('keys') or {}).items() if k in SEARCH_PROVIDERS and isinstance(v, str) and v}
+    if search.get('key'):
+        keys.setdefault(provider, search['key'])
+    defaults['search'] = {'provider': provider, 'keys': keys}
     return defaults
 
 
 def settings(*, public=False):
     defaults = _stored_settings()
+    selected = defaults['search']['provider']
+    search_keys = dict(defaults['search']['keys'])
     if not config.ACCOUNTS:
-        for section, variable in [('search', 'PEAKCUT_SEARCH_KEY'), ('review', 'PEAKCUT_REVIEW_KEY')]:
+        for provider, variable in [('serpapi', 'PEAKCUT_SERPAPI_KEY'), ('tavily', 'PEAKCUT_TAVILY_KEY'), ('scrapedo', 'PEAKCUT_SCRAPEDO_KEY')]:
+            search_keys[provider] = search_keys.get(provider) or config._secret(variable, variable + '_FILE')
+        search_keys['serpapi'] = search_keys.get('serpapi') or config._secret('PEAKCUT_SEARCH_KEY', 'PEAKCUT_SEARCH_KEY_FILE')
+    defaults['search'] = {'provider': selected, 'key': search_keys.get(selected, ''),
+                          'providers': {name: {'has_key': bool(search_keys.get(name))} for name in SEARCH_PROVIDERS}}
+    if not config.ACCOUNTS:
+        for section, variable in [('review', 'PEAKCUT_REVIEW_KEY')]:
             defaults[section]['key'] = defaults[section].get('key') or config._secret(variable, variable + '_FILE')
-        variable = 'PEAKCUT_CREATION_OPENAI_KEY' if defaults['voice']['provider'] == 'openai' else 'PEAKCUT_ELEVENLABS_KEY'
-        defaults['voice']['key'] = defaults['voice'].get('key') or config._secret(variable, variable + '_FILE')
+        variable = {'openai': 'PEAKCUT_CREATION_OPENAI_KEY', 'elevenlabs': 'PEAKCUT_ELEVENLABS_KEY',
+                    'gemini': 'PEAKCUT_CREATION_GEMINI_KEY'}.get(defaults['voice']['provider'])
+        if variable:
+            defaults['voice']['key'] = defaults['voice'].get('key') or config._secret(variable, variable + '_FILE')
     if public:
         for section in ('search', 'voice', 'review'):
             defaults[section]['has_key'] = bool(defaults[section].pop('key', ''))
@@ -240,13 +343,33 @@ def settings(*, public=False):
 
 
 def save_settings(body):
+    from .creation_voice import clean_recipe, RECIPE_FIELDS
     with LOCK:
         value = _stored_settings()
         voice_change = body.get('voice', {})
+        if body.get('replace_voice') is True and isinstance(voice_change, dict):
+            previous = value['voice']
+            selected = voice_change.get('provider', previous['provider'])
+            value['voice'] = {'provider': selected, 'key': previous.get('key', '') if selected == previous['provider'] else ''}
         if isinstance(voice_change, dict) and voice_change.get('provider', value['voice']['provider']) != value['voice']['provider']:
             # A key for one company must never be sent to a different provider.
             value['voice']['key'] = ''
-        allowed = {'search': ('key',), 'voice': ('provider', 'key', 'model', 'voice', 'speed', 'direction', 'stability', 'similarity_boost', 'style'),
+            for field in ('request_config', 'stability', 'similarity_boost', 'style', 'use_speaker_boost'):
+                value['voice'].pop(field, None)
+        if 'search' in body:
+            if not isinstance(body['search'], dict):
+                raise ValueError('Configuração de pesquisa inválida.')
+            search = body['search']
+            provider = search.get('provider', value['search']['provider'])
+            if provider not in SEARCH_PROVIDERS:
+                raise ValueError('Escolha SerpAPI, Tavily ou Scrape.do para a pesquisa.')
+            value['search']['provider'] = provider
+            if 'key' in search:
+                if not isinstance(search['key'], str) or len(search['key']) > 4000:
+                    raise ValueError('Chave de pesquisa inválida ou longa demais.')
+                if search['key'].strip():
+                    value['search']['keys'][provider] = search['key'].strip()
+        allowed = {'voice': ('provider', 'key', 'model', 'voice', 'speed', 'direction', 'stability', 'similarity_boost', 'style'),
                    'review': ('key', 'model')}
         for section, fields in allowed.items():
             if section not in body:
@@ -264,9 +387,19 @@ def save_settings(body):
                             raise ValueError('Configuração longa demais.')
                         if field in ('model', 'voice') and v and not re.fullmatch(r'[\w.\-:/]+', v):
                             raise ValueError('Identificador de modelo ou voz inválido.')
+                    if field == 'key' and not v:
+                        # An empty field keeps the saved key for this service.
+                        continue
                     value[section][field] = v
-        if value['voice']['provider'] not in ('openai', 'elevenlabs'):
-            raise ValueError('Escolha OpenAI ou ElevenLabs para a voz.')
+        if 'voice' in body:
+            source = {k: v for k, v in value['voice'].items() if k in RECIPE_FIELDS}
+            for field in ('request_config', 'use_speaker_boost'):
+                if field in body['voice']:
+                    source[field] = body['voice'][field]
+            key = value['voice'].get('key', '')
+            value['voice'] = {**clean_recipe(source), 'key': key}
+        if value['voice']['provider'] not in ('openai', 'elevenlabs', 'gemini'):
+            raise ValueError('Escolha OpenAI, ElevenLabs ou Gemini para a voz.')
         if 'max_context_chars' in body:
             value['max_context_chars'] = int(number(body['max_context_chars'], 20000, 2000000, 'Contexto'))
         atomic(config.user_dir(ctx.uid()) / 'creation-settings.json', value)

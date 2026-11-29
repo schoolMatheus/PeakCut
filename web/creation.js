@@ -1,41 +1,120 @@
 /* The creation workspace uses the app's existing controls and authenticated API. */
 window.PeakCutCreation = (() => {
-  const C = {cid:"", pid:"", project:null, projects:[], memory:null, settings:null,
-    projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:""};
+  const C = {cid:"", pid:"", project:null, projects:[], memory:null, settings:null, voiceDrafts:{},
+    projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:"", drafts:{}, loadEpoch:0, section:"new",
+    newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",reviewNarration:true,reviewCaptions:true,reviewDrafts:{},captionReviewKey:"",captionReviewStyle:""};
+  const sections={new:"Novo vídeo",projects:"Projetos",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
+  const voiceFields=['provider','model','voice','speed','direction','stability','similarity_boost','style','use_speaker_boost','request_config'];
+  const captionStyles=['bounce','hype','clean'];
   const base = () => `/api/creation/projects/${encodeURIComponent(C.cid)}/${encodeURIComponent(C.pid)}`;
   const file = (name, download=false) => base() + "/files/" + name.split("/").map(encodeURIComponent).join("/") + (download ? "?download=1" : "");
   const button = (action, text, extra="", primary=false) => `<button type="button" class="btn ${primary ? "primary" : ""}" data-create="${action}" ${extra}>${esc(text)}</button>`;
-  const labels = {waiting_niche:"Confirmação do nicho", ready:"Pronto para continuar", queued:"Na fila", running:"Em produção", waiting_references:"Decisão sobre a pesquisa", waiting_feedback:"Revisão do piloto", waiting_clarification:"Esclarecimento necessário", pending:"Aguardando ajuste ou configuração", error:"Execução interrompida", cancelled:"Interrompido", cancelling:"Interrompendo", interrupted:"Pronto para retomar", done:"Concluído"};
+  const labels = {waiting_niche:"Confirmação do nicho", ready:"Pronto para continuar", queued:"Na fila", running:"Em produção", waiting_references:"Decisão sobre a pesquisa", waiting_narration:"Revisão da narração", waiting_captions:"Revisão das legendas",waiting_feedback:"Revisão do piloto", waiting_clarification:"Esclarecimento necessário", pending:"Aguardando ajuste ou configuração", error:"Execução interrompida", cancelled:"Interrompido", cancelling:"Interrompendo", interrupted:"Pronto para retomar", done:"Concluído"};
 
-  function mount() {
+  const recipeOnly=value=>Object.fromEntries(voiceFields.filter(k=>value?.[k]!==undefined).map(k=>[k,value[k]]));
+  const favoriteRecipe=value=>recipeOnly(value?.voice_config||value);
+  const recipeText=value=>JSON.stringify(recipeOnly(value),null,2);
+  function parseRecipe(text,allowEmpty=false) {
+    if(!text?.trim()&&allowEmpty)return null;
+    let value;try{value=JSON.parse(text);}catch{throw Error('A configuração da voz precisa ser um JSON válido.');}
+    if(!value||typeof value!=='object'||Array.isArray(value))throw Error('O JSON da voz precisa ser um objeto.');
+    const inspect=(item)=>{if(!item||typeof item!=='object')return;for(const [key,v] of Object.entries(item)){if(/^(key|password|authorization|credentials?)$|api.?key|access.?token|secret|private.?key/i.test(key))throw Error('Não inclua chaves ou credenciais no JSON da voz.');inspect(v);}};
+    inspect(value);
+    const unknown=Object.keys(value).filter(k=>!voiceFields.includes(k));
+    if(unknown.length)throw Error('Campo de voz desconhecido: '+unknown[0]);
+    if(!value.provider||!value.model||!value.voice)throw Error('Informe serviço, modelo e voz no JSON.');
+    return value;
+  }
+  function sameRecipe(a,b) {
+    const sort=v=>v&&typeof v==='object'?(Array.isArray(v)?v.map(sort):Object.fromEntries(Object.keys(v).sort().map(k=>[k,sort(v[k])]))):v;
+    return JSON.stringify(sort(recipeOnly(a)))===JSON.stringify(sort(recipeOnly(b)));
+  }
+  function favoriteOptions(selected='',placeholder='Usar a configuração atual') {
+    return `<option value="">${esc(placeholder)}</option>${(C.memory?.voices||[]).map((v,i)=>`<option value="${i}" ${String(i)===String(selected)?'selected':''}>${esc(v.name||`${v.provider} · ${v.voice}`)}</option>`).join('')}`;
+  }
+  function captionChoices(style,scope) {
+    return `<div class="tiles3 creation-caption-options" role="group" aria-label="Estilo de legenda">${captionStyles.map(key=>`<button type="button" class="btn tile-o" data-create="caption-style" data-style="${key}" data-scope="${scope}" aria-pressed="${key===style}">${typeof capPrev==='function'?capPrev(key):''}${esc(S.status?.styles?.[key]||({bounce:'Bounce',hype:'Hype',clean:'Clean'}[key]))}</button>`).join('')}</div>`;
+  }
+  function drawCreationChoices() {
+    const target=document.querySelector('#creation-new-voice-controls');
+    if(C.memory){
+      let index=-1;try{const recipe=parseRecipe(C.newVoiceJSON,true);if(recipe)index=(C.memory.voices||[]).findIndex(v=>sameRecipe(favoriteRecipe(v),recipe));}catch{}
+      C.newFavorite=index>=0?String(index):'';
+    }
+    if(target)target.innerHTML=`<label class="f">Voz favorita<select id="creation-new-favorite">${favoriteOptions(C.newFavorite)}</select></label>
+      <details><summary>Configuração da voz em JSON</summary><p class="help">Cole a configuração de interpretação e os parâmetros do serviço, sem chaves API. Vazio usa o serviço já configurado.</p><label class="f">JSON da voz<textarea id="creation-new-voice-json" data-creation-draft="newVoiceJSON" rows="7" spellcheck="false">${esc(C.newVoiceJSON)}</textarea></label></details>`;
+    const captions=document.querySelector('#creation-new-captions');if(captions)captions.innerHTML=captionChoices(C.captionStyle,'new');
+  }
+
+  function mount(cid) {
     const panel = document.querySelector("#creation-panel");
     if (!panel) return;
-    panel.innerHTML = `<div class="creation-grid"><section class="creation-main">
+    C.loadEpoch++;
+    if(!S.creators.some(c=>c.id===cid)){panel.innerHTML='<p class="help">Abra um canal existente para criar vídeos.</p>';return;}
+    if(C.cid!==cid){
+      if(C.cid)C.drafts[C.cid]={pid:C.pid,theme:C.theme,duration:C.duration,references:C.references,brief:C.brief,feedback:C.feedback,section:C.section,newVoiceJSON:C.newVoiceJSON,newFavorite:C.newFavorite,captionStyle:C.captionStyle,reviewNarration:C.reviewNarration,reviewCaptions:C.reviewCaptions};
+      const style=S.creators.find(c=>c.id===cid)?.style;
+      Object.assign(C,{cid,pid:"",project:null,projects:[],memory:null,theme:"",duration:60,references:"",brief:"",feedback:"",section:"new",newVoiceJSON:'',newFavorite:'',captionStyle:captionStyles.includes(style)?style:'bounce',reviewNarration:true,reviewCaptions:true},C.drafts[cid]||{});
+    }
+    panel.innerHTML = `<div class="creation-workspace">
+      <nav class="creation-submenu" aria-label="Opções de criação do vídeo">${Object.entries(sections).map(([key,label])=>button('section',label,`data-section="${key}" aria-controls="creation-pane-${key}" aria-pressed="false"`)).join('')}</nav>
       <p class="help">Do tema ao vídeo editado, com pesquisa, narração e revisão. Formato vertical 9:16.</p>
-      <p class="help">A pesquisa e o roteiro usam a IA já selecionada no PeakCut, por assinatura ou chave API. <a href="/app/settings/ai" data-act="go" data-v="settings" data-tab="ai">Abrir configurações de IA</a>.</p>
-      <form id="creation-new" class="creation-form"><label class="f">Canal<select id="creation-channel"><option value="">Escolha um canal</option>${S.creators.map(c=>`<option value="${esc(c.id)}" ${c.id===C.cid?"selected":""}>${esc(c.name)}</option>`).join("")}</select></label>
+      <div id="creation-progress" class="creation-progress" aria-live="polite"></div>
+      <section id="creation-pane-new" class="creation-pane" aria-label="Novo vídeo">
+      <form id="creation-new" class="creation-form">
       <label class="f">Tema do vídeo<input id="creation-theme" data-creation-draft="theme" maxlength="2000" required value="${esc(C.theme)}" placeholder="Qual assunto você quer explicar?"></label>
       <div class="row"><label class="f">Duração desejada (segundos)<input type="number" id="creation-duration" data-creation-draft="duration" min="5" max="3600" value="${esc(C.duration)}"></label><span class="help">A narração define os tempos finais.</span></div>
       <label class="f">Referências opcionais<textarea id="creation-references" data-creation-draft="references" rows="3" placeholder="Um link por linha. A pesquisa também buscará outras fontes.">${esc(C.references)}</textarea></label>
       <label class="f">Orientações para este vídeo<textarea id="creation-brief" data-creation-draft="brief" rows="2" placeholder="Público, abordagem ou uma preferência específica.">${esc(C.brief)}</textarea></label>
+      <div id="creation-new-voice-controls" class="creation-voice-controls"></div>
+      <label><input type="checkbox" id="creation-review-narration" data-creation-draft="reviewNarration" ${C.reviewNarration?'checked':''}> Ouvir e aprovar a narração antes da montagem</label>
+      <div><p id="creation-caption-label">Estilo de legenda</p><div id="creation-new-captions"></div></div>
+      <label><input type="checkbox" id="creation-review-captions" data-creation-draft="reviewCaptions" ${C.reviewCaptions?'checked':''}> Validar uma prévia das legendas antes do piloto</label>
       <button class="btn primary" type="submit">Criar vídeo</button></form>
-      <div id="creation-project" aria-live="polite"></div>
-      </section><aside class="creation-side"><section><h3>Seus projetos</h3><div id="creation-list"></div></section>
-      <details><summary>Memória do canal</summary><div id="creation-memory"></div></details>
-      <details><summary>Pesquisa, voz e revisão</summary><div id="creation-services"></div></details>
-      <p class="help">Cada etapa relê as instruções da pasta criacao_de_videos e consulta os documentos do projeto. As vozes são sintetizadas por IA.</p></aside></div>`;
+      </section>
+      <section id="creation-pane-projects" class="creation-pane" aria-label="Projetos" hidden><h2>Seus projetos</h2><div id="creation-list"></div><div id="creation-project"></div></section>
+      <section id="creation-pane-memory" class="creation-pane" aria-label="Memória do canal" hidden><h2>Memória do canal</h2><div id="creation-memory"></div></section>
+      <section id="creation-pane-services" class="creation-pane" aria-label="Pesquisa, voz e revisão" hidden><h2>Pesquisa, voz e revisão</h2>
+      <p class="help">A pesquisa e o roteiro usam a IA já selecionada no PeakCut, por assinatura ou chave API. <a href="/app/settings/ai" data-act="go" data-v="settings" data-tab="ai">Abrir configurações de IA</a>.</p>
+      <div id="creation-services"></div><p class="help">Cada etapa relê as instruções da pasta criacao_de_videos e consulta os documentos do projeto. As vozes são sintetizadas por IA.</p></section></div>`;
     C.projectStamp = ""; C.listStamp = "";
+    drawCreationChoices();
+    setSection(C.section);
     load().catch(error=>toast(error.message,"bad"));
   }
 
+  function setSection(section) {
+    if(!sections[section])return;
+    C.section=section;
+    for(const key of Object.keys(sections)){
+      const pane=document.querySelector('#creation-pane-'+key), nav=document.querySelector(`[data-create="section"][data-section="${key}"]`);
+      if(pane)pane.hidden=key!==section;
+      if(nav){nav.classList.toggle('on',key===section);nav.setAttribute('aria-pressed',String(key===section));}
+    }
+    drawProgress();
+  }
+
+  function drawProgress() {
+    const target=document.querySelector('#creation-progress');if(!target)return;
+    const p=C.section==='new'?null:C.project;
+    const fallback=p?(p.status==='done'?100:['waiting_feedback','waiting_clarification'].includes(p.status)?80:Math.max(0,Math.min(80,((p.stage||1)-1)*20))):0;
+    const percent=Math.max(0,Math.min(100,Math.round(Number(p?.progress?.percent??fallback)||0)));
+    const stage=p?.progress?.label||(['Pesquisa','Roteiro','Narração','Montagem e revisão','Exportação'][Math.max(0,(p?.stage||1)-1)]);
+    const detail=p?`${stage} · ${labels[p.status]||p.status}`:'Informe um tema para iniciar a criação.';
+    target.innerHTML=`<div class="creation-progress-heading"><span>${p?esc(p.theme):'Progresso da criação'}</span><strong>${percent}%</strong></div>
+      <div class="creation-meter" role="progressbar" aria-label="Progresso da criação do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${esc(percent+'% · '+detail)}"><span style="width:${percent}%"></span></div>
+      <p class="help">${esc(detail)}</p><p class="help creation-progress-note">Avanço por etapas concluídas; não representa o tempo restante.</p>`;
+  }
+
   async function load() {
-    const [projects, settings] = await Promise.all([api("/api/creation/projects"),api("/api/creation/settings")]);
-    C.projects = projects; C.settings = settings;
-    if (!C.cid && S.creators.length===1) { C.cid=S.creators[0].id; const s=document.querySelector("#creation-channel"); if(s)s.value=C.cid; }
-    if (C.cid) C.memory = await api("/api/creation/memory/"+encodeURIComponent(C.cid));
-    drawMemory(); drawServices(); drawList();
-    if (C.pid) { C.project=await api(base()); drawProject(); }
+    const cid=C.cid, pid=C.pid, epoch=++C.loadEpoch;
+    const [projects, settings, memory, project] = await Promise.all([api("/api/creation/projects"),api("/api/creation/settings"),api("/api/creation/memory/"+encodeURIComponent(cid)),pid?api(base()):null]);
+    if(epoch!==C.loadEpoch||cid!==C.cid||!document.querySelector("#creation-panel"))return;
+    C.projects = projects.filter(p=>p.creator===cid); C.settings = settings; C.memory=memory;
+    drawMemory(); drawServices(); drawList(); drawCreationChoices();
+    if (pid) { C.project=project; drawProject(); }
     else document.querySelector("#creation-project").innerHTML = `<p class="help">Escolha um projeto para revisar ou informe um novo tema acima.</p>`;
+    drawProgress();
   }
 
   function drawList() {
@@ -54,20 +133,23 @@ window.PeakCutCreation = (() => {
       <label class="f">Preferências (uma por linha)<textarea id="creation-preferences" rows="7">${esc((m.preferences||[]).map(p=>`${p.key}: ${p.value}`).join("\n"))}</textarea></label>
       ${button("save-memory","Salvar preferências")}
       <p class="help">Essas preferências valem para os próximos vídeos deste canal. Ajustes de um projeto só são salvos aqui quando você pedir.</p>
-      <h4>Vozes favoritas</h4>${(m.voices||[]).map((v,i)=>'<div class="row">'+button("favorite",v.name||`${v.provider} · ${v.voice}`,`data-index="${i}"`)+button("remove-favorite","Remover",`data-index="${i}" aria-label="Remover voz ${esc(v.name||v.voice)}"`)+'</div>').join(" ")||'<p class="help">Salve uma voz em Pesquisa, voz e revisão.</p>'}`;
+      <h4>Vozes favoritas</h4>${(m.voices||[]).map((v,i)=>'<div class="row">'+button("use-new-favorite",v.name||`${v.provider} · ${v.voice}`,`data-index="${i}"`)+button("favorite","Usar no serviço de voz",`data-index="${i}"`)+button("remove-favorite","Remover",`data-index="${i}" aria-label="Remover voz ${esc(v.name||v.voice)}"`)+'</div><details><summary>Configuração salva</summary><pre>'+esc(recipeText(favoriteRecipe(v)))+'</pre></details>').join(" ")||'<p class="help">Salve uma voz após ouvir a narração ou em Pesquisa, voz e revisão.</p>'}`;
   }
 
   function drawServices() {
     const target=document.querySelector("#creation-services"), s=C.settings; if(!target||!s)return;
+    const providers={serpapi:'SerpAPI',tavily:'Tavily',scrapedo:'Scrape.do'}, selected=s.search.provider||'serpapi';
     target.innerHTML=`<form id="creation-settings" class="creation-form">
-      <label class="f">Chave de pesquisa Google (SerpAPI)<input id="creation-search-key" type="password" autocomplete="new-password" placeholder="${s.search.has_key?"Configurada; vazio mantém a chave":"Configure sua chave"}"></label>
-      <label class="f">Serviço de voz<select id="creation-voice-provider"><option value="elevenlabs" ${s.voice.provider==="elevenlabs"?"selected":""}>ElevenLabs</option><option value="openai" ${s.voice.provider==="openai"?"selected":""}>OpenAI</option></select></label>
-      <p class="help">Chave de narração: ${s.voice.has_key?"configurada":"ainda não configurada"}. <a href="/app/settings/ai" data-act="go" data-v="settings" data-tab="ai">Configurar em Configurações → IA</a>.</p>
+      <label class="f">Serviço de busca<select id="creation-search-provider">${Object.entries(providers).map(([key,label])=>`<option value="${key}" ${key===selected?'selected':''}>${label}</option>`).join('')}</select></label>
+      <label class="f"><span id="creation-search-key-label">Chave API do ${providers[selected]}</span><input id="creation-search-key" type="password" autocomplete="new-password" placeholder="${s.search.has_key?'Configurada; vazio mantém a chave':'Configure sua chave'}"></label>
+      <p id="creation-search-key-status" class="help">${s.search.has_key?'Chave configurada para este serviço.':'Nenhuma chave configurada para este serviço.'} As chaves são salvas separadamente para cada serviço de busca.</p>
+      <label class="f">Serviço de voz<select id="creation-voice-provider" data-provider="${esc(s.voice.provider)}"><option value="elevenlabs" ${s.voice.provider==="elevenlabs"?"selected":""}>ElevenLabs</option><option value="openai" ${s.voice.provider==="openai"?"selected":""}>OpenAI</option><option value="gemini" ${s.voice.provider==="gemini"?"selected":""}>Gemini / Google AI Studio</option></select></label>
+      <p class="help"><span id="creation-voice-key-status">Chave de narração: ${s.voice.has_key?"configurada":"ainda não configurada"}.</span> <a href="/app/settings/ai" data-act="go" data-v="settings" data-tab="ai">Configurar em Configurações → IA</a>.</p>
       <label class="f">Modelo de voz<input id="creation-voice-model" value="${esc(s.voice.model||"")}" placeholder="Identificador do modelo"></label>
       <label class="f">Voz<input id="creation-voice-id" list="creation-voices" value="${esc(s.voice.voice||"")}" placeholder="Identificador da voz"><datalist id="creation-voices"></datalist></label>
       <label class="f">Velocidade<input id="creation-voice-speed" type="number" step="0.05" min="0.25" max="4" value="${esc(s.voice.speed||1)}"></label>
       <label class="f">Estilo de interpretação<textarea id="creation-voice-direction" rows="2">${esc(s.voice.direction||"")}</textarea></label>
-      <p class="help">OpenAI Speech aceita direção textual nos modelos compatíveis. ElevenLabs usa os controles do modelo; instruções textuais separadas não são aplicadas automaticamente.</p>
+      <p class="help">Gemini e modelos compatíveis de OpenAI Speech aceitam direção textual. No Gemini, a velocidade é uma orientação de fala. ElevenLabs usa os controles do modelo; instruções textuais separadas não são aplicadas automaticamente.</p>
       ${s.voice.provider==="openai"?'<p class="help">Os modelos legados da API Speech têm encerramento anunciado para 6 de janeiro de 2027. Use um modelo atualmente compatível com esse endpoint.</p>':""}
       <label class="f">Chave Gemini para ouvir e revisar áudio e vídeo<input id="creation-review-key" type="password" autocomplete="new-password" placeholder="${s.review.has_key?"Configurada; vazio mantém a chave":"Configure sua chave"}"></label>
       <label class="f">Modelo de revisão audiovisual<input id="creation-review-model" value="${esc(s.review.model||"")}" placeholder="Modelo Gemini com áudio e vídeo"></label>
@@ -87,12 +169,13 @@ window.PeakCutCreation = (() => {
       target.innerHTML=`<h2>Narração do vídeo</h2>
         <p class="help">Configure uma chave API específica para sintetizar a voz dos vídeos. A assinatura ou chave escolhida acima continua sendo usada para pesquisa e roteiro.</p>
         <form id="creation-narration-settings" class="ai-form">
-          <label class="f">Serviço de narração<select id="narration-api-provider"><option value="elevenlabs" ${voice.provider==="elevenlabs"?"selected":""}>ElevenLabs</option><option value="openai" ${voice.provider==="openai"?"selected":""}>OpenAI</option></select></label>
+          <label class="f">Serviço de narração<select id="narration-api-provider" data-provider="${esc(voice.provider)}"><option value="elevenlabs" ${voice.provider==="elevenlabs"?"selected":""}>ElevenLabs</option><option value="openai" ${voice.provider==="openai"?"selected":""}>OpenAI</option><option value="gemini" ${voice.provider==="gemini"?"selected":""}>Gemini / Google AI Studio</option></select></label>
           <label class="f">Chave API para criar narração<input id="narration-api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="${voice.has_key?"Chave salva. Deixe vazio para manter.":"Cole a chave do serviço de narração"}"><span class="hint">Essa chave fica no servidor e não é enviada aos prompts. Ela é independente da conexão de IA de texto.</span></label>
           <label class="f">Modelo de narração<input id="narration-api-model" value="${esc(voice.model||"")}" spellcheck="false"></label>
           <label class="f">Voz<input id="narration-api-voice" value="${esc(voice.voice||"")}" spellcheck="false"><span class="hint">Você também pode consultar vozes, ouvir amostras e salvar favoritas na aba Criar vídeo.</span></label>
-          <p class="help" role="status">${voice.has_key?"Chave de narração configurada.":"Nenhuma chave de narração configurada."}</p>
-          <div class="row"><button type="submit" class="btn primary">Salvar narração</button><a class="btn" href="/app/create" data-act="go" data-v="create">Abrir Criar vídeo</a></div>
+          <p id="narration-api-key-status" class="help" role="status">${voice.has_key?"Chave de narração configurada.":"Nenhuma chave de narração configurada."}</p>
+          <div class="row"><button type="submit" class="btn primary">Salvar narração</button></div>
+          <p class="help">Para criar um vídeo, abra um canal e selecione a aba Criar vídeo.</p>
         </form>`;
     }catch(error){
       if(target.isConnected)target.innerHTML=`<h2>Narração do vídeo</h2><p class="help" role="alert">${esc(error.message)}</p>`;
@@ -108,82 +191,205 @@ window.PeakCutCreation = (() => {
     if(input)input.value="";
   }
 
+  function changeVoiceProvider(element) {
+    const defaults={elevenlabs:{model:"eleven_multilingual_v2",voice:""},openai:{model:"gpt-4o-mini-tts",voice:"coral"},gemini:{model:"gemini-2.5-flash-preview-tts",voice:"Kore"}};
+    const previous=element.dataset.provider||C.settings?.voice.provider;
+    if(!defaults[element.value])return;
+    const narration=element.id==="narration-api-provider";
+    const fields={};
+    for(const field of ["model","voice"]) {
+      const id=narration?"#narration-api-"+field:"#creation-voice-"+(field==="voice"?"id":field);
+      fields[field]=document.querySelector(id);
+    }
+    if(defaults[previous])C.voiceDrafts[previous]={model:fields.model?.value||"",voice:fields.voice?.value||""};
+    const next=C.voiceDrafts[element.value]||defaults[element.value];
+    for(const field of ["model","voice"])if(fields[field])fields[field].value=next[field];
+    const key=document.querySelector("#narration-api-key");
+    if(key){key.value="";key.placeholder="Cole a chave do serviço de narração selecionado";}
+    const status=document.querySelector(narration?"#narration-api-key-status":"#creation-voice-key-status");
+    if(status)status.textContent="Salve a seleção e confira a chave do serviço de narração.";
+    element.dataset.provider=element.value;
+  }
+
+  function narrationKey() {return `${C.cid}:${C.pid}:${C.project?.narration_preview?.sha256||'draft'}`;}
+  function narrationReview(p) {
+    const preview=p.narration_preview;if(!preview?.audio)return '';
+    const audio=`<audio controls aria-label="Prévia da narração" preload="metadata" src="${file(preview.audio)}"></audio>`;
+    if(p.status!=='waiting_narration')return `<details><summary>Ouvir narração</summary>${audio}</details>`;
+    const key=narrationKey();
+    if(C.reviewDrafts[key]===undefined)C.reviewDrafts[key]=recipeText(preview.voice_config||p.voice_config||{});
+    return `<section class="creation-review-preview"><h3>Revise a narração antes da montagem</h3><p class="help">Ouça a narração inteira e confira a voz, o ritmo e a pronúncia. A montagem aguarda sua aprovação.</p>${preview.policy==='single_request_v1'?'<p class="help">Uma única requisição, uma só voz e um áudio contínuo para o vídeo inteiro.</p>':''}${audio}
+      <label class="f">Voz favorita<select id="creation-review-favorite">${favoriteOptions('','Configuração desta prévia')}</select></label>
+      <details><summary>Configuração desta voz em JSON</summary><label class="f">JSON usado para gerar a voz<textarea id="creation-review-voice-json" rows="8" spellcheck="false">${esc(C.reviewDrafts[key])}</textarea></label><p class="help">A prévia acima foi gerada com a configuração registrada. Depois de alterar a voz ou o JSON, gere uma nova prévia para ouvi-la.</p></details>
+      <p class="help" id="creation-voice-review-status" role="status"></p>
+      <label><input type="checkbox" id="creation-save-approved-voice"> Salvar esta voz e suas configurações nas favoritas do canal</label>
+      <label class="f">Nome da voz favorita<input id="creation-approved-voice-name" maxlength="160" placeholder="Por exemplo: narração calma de ciência"></label>
+      <div class="row">${button('retry-narration','Gerar nova prévia da narração')}${button('approve-narration','Aprovar narração e continuar','',true)}</div></section>`;
+  }
+  function updateNarrationApproval() {
+    const p=C.project;if(p?.status!=='waiting_narration')return;
+    const text=document.querySelector('#creation-review-voice-json')?.value??C.reviewDrafts[narrationKey()];
+    const approve=document.querySelector('[data-create="approve-narration"]'),status=document.querySelector('#creation-voice-review-status');
+    let issue='';try{if(!sameRecipe(parseRecipe(text),p.narration_preview.voice_config||p.voice_config))issue='Configuração alterada. Gere uma nova prévia antes de aprovar.';}catch(error){issue=error.message;}
+    if(approve)approve.disabled=!!issue;
+    if(status)status.textContent=issue;
+  }
+  function captionReview(p) {
+    if(p.status!=='waiting_captions')return '';
+    const preview=p.captions_preview;
+    const key=`${C.cid}:${C.pid}:${preview?.sha256||'draft'}`;
+    if(C.captionReviewKey!==key){C.captionReviewKey=key;C.captionReviewStyle=preview?.style||p.caption_style||'bounce';}
+    return `<section class="creation-review-preview"><h3>Revise as legendas antes do piloto</h3><p class="help">Confira o estilo, o tamanho e a posição das legendas no trecho e na imagem abaixo.</p>
+      <div id="creation-review-caption-options">${captionChoices(C.captionReviewStyle,'review')}</div>
+      ${preview?.video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(preview.video)}"></video>`:''}
+      ${preview?.image?`<img class="creation-caption-still" src="${file(preview.image)}" alt="Prévia do estilo de legenda em um quadro do vídeo">`:''}
+      <p class="help" id="creation-caption-review-status" role="status"></p><div class="row">${button('preview-captions','Gerar prévia com este estilo')}${preview?.sha256?button('approve-captions','Aprovar legendas e montar o piloto','',true):''}</div></section>`;
+  }
+  function updateCaptionApproval() {
+    const p=C.project;if(p?.status!=='waiting_captions')return;
+    const changed=p.captions_preview?.style!==C.captionReviewStyle;
+    const approve=document.querySelector('[data-create="approve-captions"]'),status=document.querySelector('#creation-caption-review-status');
+    if(approve)approve.disabled=changed;
+    if(status)status.textContent=changed?'Gere uma nova prévia com o estilo escolhido antes de aprovar.':'';
+  }
+
   function drawProject() {
     const target=document.querySelector("#creation-project"), p=C.project; if(!target||!p)return;
-    const stamp=JSON.stringify(p); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
+    drawProgress();
+    const message=target.querySelector?.('.creation-message');if(message)message.textContent=p.message||'';
+    const stamp=JSON.stringify({...p,progress:undefined,render_progress:undefined,updated:undefined,message:undefined,metrics:undefined}); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
     const active=["queued","running","cancelling"].includes(p.status);
     const docs=Object.entries(p.documents||{}).map(([name,item])=>{
       const previous=Array.from({length:Math.max(0,item.revision-1)},(_,i)=>i+1).map(r=>`<a href="${file(item.path.replace(/r\d+\.md$/,`r${String(r).padStart(4,"0")}.md`))}" target="_blank" rel="noopener">r${r}</a>`).join(" · ");
       return `<li><a href="${file(item.path)}" target="_blank" rel="noopener">${esc(name)}</a> <span class="help">r${item.revision}</span>${previous?`<details><summary>Versões anteriores</summary>${previous}</details>`:""}</li>`;
     }).join("");
-    const video=p.artifacts?.final||p.artifacts?.pilot;
+    const reviewing=['waiting_narration','waiting_captions'].includes(p.status);
+    const video=p.artifacts?.final||(!reviewing&&p.stage>=4?p.artifacts?.pilot:null);
     let actions="";
     if(p.status==="waiting_niche") actions=`<label class="f">Nicho do canal<input id="creation-niche" value="${esc(p.niche_proposal?.niche||C.memory?.niche||"")}" placeholder="Informe ou corrija o nicho"></label><p class="help">${esc(p.niche_proposal?.reason||p.niche_proposal?.evidence?.message||"Confirme o nicho para iniciar a pesquisa.")}</p>${button("confirm-niche","Confirmar nicho e continuar","",true)} ${button("infer-niche","Analisar canal novamente")}`;
     else if(p.status==="waiting_references") actions=`<p>Foram consultadas ${p.source_count||0} referências válidas.</p><div class="row">${button("deepen","Aprofundar pesquisa","",true)}${button("advance","Avançar com estas referências")}</div>`;
+    else if(p.status==='waiting_narration'||p.status==='waiting_captions')actions='';
     else if(active) actions=button("cancel","Interromper execução");
     else if(p.status!=="done") actions=button("run","Retomar etapa","",true);
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
     target.innerHTML=`<section class="creation-current"><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p><p class="creation-message">${esc(p.message||"")}</p>
+      ${narrationReview(p)}${captionReview(p)}
       ${video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(video)}"></video><p class="help">${p.artifacts?.final?"Exportação final · 1080×1920":"Piloto completo · 540×960"} · narração sintetizada por IA</p>`:""}
       <div class="creation-controls">${actions}</div>${feedback}
       ${p.artifacts?.final?`<div class="row"><a class="btn primary" href="${file(p.artifacts.final,true)}">Baixar vídeo final</a>${p.artifacts.subtitles?`<a class="btn" href="${file(p.artifacts.subtitles,true)}">Baixar legendas</a>`:""}</div>`:""}
       ${p.artifacts?.timeline?`<p><a href="${file(p.artifacts.timeline,true)}">Baixar timeline</a> · <a href="${base()}/bundle">Baixar projeto e materiais</a></p>`:""}
       <details ${docs?"open":""}><summary>Documentos e referências</summary><ul class="creation-documents">${docs||"<li>Os documentos aparecerão conforme as etapas forem concluídas.</li>"}</ul></details>
       ${!active?`<details><summary>Adicionar mídia ou refazer uma etapa</summary><label class="f">Imagem, vídeo, trilha ou efeito<input type="file" id="creation-asset" accept="image/*,video/*,audio/*"></label>${button("upload","Adicionar mídia ao projeto")}<div class="row"><label class="f">Etapa<select id="creation-restart"><option value="1">1 · Pesquisa</option><option value="2">2 · Roteiro</option><option value="3">3 · Narração</option><option value="4" selected>4 · Montagem</option></select></label>${button("restart","Refazer a partir desta etapa")}</div><p class="help">As versões anteriores são preservadas. Refazer invalida a aprovação da versão atual.</p></details>`:""}</section>`;
+    updateNarrationApproval();updateCaptionApproval();
   }
 
   async function saveServices() {
     const value=id=>document.querySelector(id)?.value||"";
-    const body={search:{},voice:{provider:value("#creation-voice-provider"),model:value("#creation-voice-model"),voice:value("#creation-voice-id"),speed:Number(value("#creation-voice-speed")),direction:value("#creation-voice-direction")},review:{model:value("#creation-review-model")},max_context_chars:Number(value("#creation-context"))};
+    const body={search:{provider:value('#creation-search-provider')||C.settings.search.provider||'serpapi'},voice:{provider:value("#creation-voice-provider"),model:value("#creation-voice-model"),voice:value("#creation-voice-id"),speed:Number(value("#creation-voice-speed")),direction:value("#creation-voice-direction")},review:{model:value("#creation-review-model")},max_context_chars:Number(value("#creation-context"))};
     for(const [section,id] of [["search","#creation-search-key"],["review","#creation-review-key"]]) if(value(id))body[section].key=value(id);
     C.settings=await send("/api/creation/settings",body,"PUT");
   }
 
   async function decision(action, extra={}) {
+    const cid=C.cid,pid=C.pid;
     await send(base()+"/decision",{action,...extra});
-    C.project=await api(base()); C.projects=await api("/api/creation/projects");
-    drawProject(); drawList();
+    if(C.cid!==cid||C.pid!==pid)return false;
+    await load();
+    return C.cid===cid&&C.pid===pid;
+  }
+
+  async function saveChannelMemory(value) {
+    const cid=C.cid;
+    const memory=await send("/api/creation/memory/"+cid,value,"PUT");
+    if(C.cid!==cid)return;
+    C.memory=memory;drawMemory();
   }
 
   async function act(action, element) {
-    if(action==="select") {C.cid=element.dataset.cid;C.pid=element.dataset.pid;C.projectStamp="";document.querySelector("#creation-channel").value=C.cid;return load();}
-    if(action==="confirm-niche") {await decision("confirm_niche",{niche:document.querySelector("#creation-niche").value});C.memory=await api("/api/creation/memory/"+C.cid);return drawMemory();}
+    if(action==="section")return setSection(element.dataset.section);
+    if(action==='caption-style'){
+      if(!captionStyles.includes(element.dataset.style))throw Error('Estilo de legenda inválido.');
+      const review=element.dataset.scope==='review';
+      if(review){C.captionReviewStyle=element.dataset.style;const target=document.querySelector('#creation-review-caption-options');if(target)target.innerHTML=captionChoices(C.captionReviewStyle,'review');updateCaptionApproval();}
+      else {C.captionStyle=element.dataset.style;const target=document.querySelector('#creation-new-captions');if(target)target.innerHTML=captionChoices(C.captionStyle,'new');}
+      return;
+    }
+    if(action==='approve-narration'){
+      const preview=C.project?.narration_preview;if(C.project?.status!=='waiting_narration'||!preview?.sha256)throw Error('Aguarde uma prévia da narração para aprovar.');
+      const text=document.querySelector('#creation-review-voice-json')?.value??C.reviewDrafts[narrationKey()];
+      if(!sameRecipe(parseRecipe(text),preview.voice_config||C.project.voice_config))throw Error('Gere uma nova prévia da voz alterada antes de aprovar.');
+      return decision('approve_narration',{sha256:preview.sha256,save_favorite:document.querySelector('#creation-save-approved-voice')?.checked===true,name:document.querySelector('#creation-approved-voice-name')?.value.trim()||''});
+    }
+    if(action==='retry-narration')return decision('retry_narration',{voice_config:parseRecipe(document.querySelector('#creation-review-voice-json')?.value??C.reviewDrafts[narrationKey()])});
+    if(action==='preview-captions')return decision('preview_captions',{style:C.captionReviewStyle||C.project?.caption_style||'bounce'});
+    if(action==='approve-captions'){
+      const preview=C.project?.captions_preview;if(C.project?.status!=='waiting_captions'||!preview?.sha256)throw Error('Aguarde uma prévia das legendas para aprovar.');
+      if(preview.style!==C.captionReviewStyle)throw Error('Gere uma prévia com o estilo escolhido antes de aprovar.');
+      return decision('approve_captions',{sha256:preview.sha256});
+    }
+    if(action==='use-new-favorite'){
+      const index=Number(element.dataset.index),voice=C.memory?.voices?.[index];if(!voice)throw Error('Voz favorita não encontrada.');
+      C.newFavorite=String(index);C.newVoiceJSON=recipeText(favoriteRecipe(voice));drawCreationChoices();setSection('new');return;
+    }
+    if(action==="select") {if(element.dataset.cid!==C.cid||!C.projects.some(p=>p.id===element.dataset.pid&&p.creator===C.cid))throw Error("Este projeto não pertence ao canal aberto.");C.pid=element.dataset.pid;C.projectStamp="";setSection('projects');return load();}
+    if(action==="confirm-niche")return decision("confirm_niche",{niche:document.querySelector("#creation-niche").value});
     if(action==="infer-niche")return decision("niche");
     if(action==="run"||action==="cancel")return decision(action);
     if(action==="advance")return decision("advance_references");
     if(action==="deepen")return decision("deepen_research");
     if(action==="approve")return decision("approve",{revision:C.project.revision});
-    if(action==="feedback") {await decision("feedback",{text:C.feedback,remember:document.querySelector("#creation-remember").checked});C.feedback="";return;}
+    if(action==="feedback") {if(await decision("feedback",{text:C.feedback,remember:document.querySelector("#creation-remember").checked}))C.feedback="";return;}
     if(action==="restart")return decision("restart",{stage:Number(document.querySelector("#creation-restart").value)});
-    if(action==="save-niche") {const niche=document.querySelector("#creation-memory-niche").value.trim();if(!niche)throw Error("Informe o nicho do canal.");C.memory=await send("/api/creation/memory/"+C.cid,{niche,confirmed:true},"PUT");drawMemory();return toast("Nicho salvo para os próximos projetos.","ok");}
+    if(action==="save-niche") {const niche=document.querySelector("#creation-memory-niche").value.trim();if(!niche)throw Error("Informe o nicho do canal.");await saveChannelMemory({niche,confirmed:true});return toast("Nicho salvo para os próximos projetos.","ok");}
     if(action==="save-memory") {
       const preferences=document.querySelector("#creation-preferences").value.split("\n").filter(v=>v.trim()).map(v=>{const colon=v.indexOf(":");return {key:colon>0?v.slice(0,colon).trim():"preferência",value:colon>0?v.slice(colon+1).trim():v.trim(),status:"declared",source:"user"};});
-      C.memory=await send("/api/creation/memory/"+C.cid,{preferences},"PUT");drawMemory();return toast("Preferências salvas.","ok");
+      await saveChannelMemory({preferences});return toast("Preferências salvas.","ok");
     }
     if(action==="voices") {await saveServices();const voices=await api("/api/creation/voices");document.querySelector("#creation-voices").innerHTML=voices.map(v=>`<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("");return toast("Vozes disponíveis no campo Voz.","ok");}
     if(action==="sample") {await saveServices();const result=await send("/api/creation/voice-sample",{});document.querySelector("#creation-sample").innerHTML=`<audio controls src="${esc(result.url)}"></audio>`;return;}
-    if(action==="save-favorite") {if(!C.cid)throw Error("Escolha um canal primeiro.");await saveServices();const v=C.settings.voice;if(!v.voice||!v.model)throw Error("Escolha uma voz e um modelo.");C.memory=await send("/api/creation/memory/"+C.cid,{voices:[...(C.memory?.voices||[]),{provider:v.provider,voice:v.voice,model:v.model,speed:v.speed,direction:v.direction||"",name:`${v.provider} · ${v.voice}`}].slice(-100)},"PUT");drawMemory();return toast("Voz favorita salva.","ok");}
-    if(action==="favorite") {const v=C.memory.voices[Number(element.dataset.index)];C.settings=await send("/api/creation/settings",{voice:{provider:v.provider,voice:v.voice,model:v.model,speed:Number(v.speed||1),direction:v.direction||""}},"PUT");drawServices();return toast("Voz selecionada. Confira a chave do provedor.","ok");}
-    if(action==="remove-favorite") {const voices=C.memory.voices.filter((_,index)=>index!==Number(element.dataset.index));C.memory=await send("/api/creation/memory/"+C.cid,{voices},"PUT");drawMemory();return toast("Voz removida dos favoritos.","ok");}
+    if(action==="save-favorite") {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");await saveServices();if(C.cid!==cid)return;const v=C.settings.voice;if(!v.voice||!v.model)throw Error("Escolha uma voz e um modelo.");await saveChannelMemory({voices:[...(C.memory?.voices||[]),{...recipeOnly(v),name:`${v.provider} · ${v.voice}`}].slice(-100)});return toast("Voz favorita salva.","ok");}
+    if(action==="favorite") {const v=C.memory.voices[Number(element.dataset.index)];C.settings=await send("/api/creation/settings",{voice:favoriteRecipe(v),replace_voice:true},"PUT");drawServices();return toast("Voz selecionada. Confira a chave do provedor.","ok");}
+    if(action==="remove-favorite") {const voices=C.memory.voices.filter((_,index)=>index!==Number(element.dataset.index));await saveChannelMemory({voices});return toast("Voz removida dos favoritos.","ok");}
     if(action==="upload") {const input=document.querySelector("#creation-asset");if(!input.files.length)throw Error("Escolha um arquivo.");const data=new FormData();data.append("file",input.files[0]);await api(base()+"/assets",{method:"POST",body:data});return toast("Mídia adicionada. Retome ou refaça a montagem para utilizá-la.","ok");}
   }
 
   document.addEventListener("click",async event=>{const element=event.target.closest("[data-create]");if(!element)return;event.preventDefault();element.disabled=true;try{await act(element.dataset.create,element);}catch(error){toast(error.message,"bad");}finally{element.disabled=false;}});
-  document.addEventListener("input",event=>{const key=event.target.dataset.creationDraft;if(key)C[key]=event.target.value;});
-  document.addEventListener("change",async event=>{if(event.target.id!=="creation-channel")return;C.cid=event.target.value;C.pid="";C.project=null;C.projectStamp="";C.memory=null;try{if(C.cid)C.memory=await api("/api/creation/memory/"+C.cid);drawMemory();document.querySelector("#creation-project").innerHTML="";}catch(error){toast(error.message,"bad");}});
+  document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key)C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}});
+  document.addEventListener("change",async event=>{
+    if(event.target.id==='creation-search-provider'){
+      const provider=event.target.value, names={serpapi:'SerpAPI',tavily:'Tavily',scrapedo:'Scrape.do'};
+      if(!names[provider])return;
+      const search=C.settings.search, configured=search.providers?.[provider]?.has_key??(provider===(search.provider||'serpapi')&&search.has_key);
+      const key=document.querySelector('#creation-search-key');if(key){key.value='';key.placeholder=configured?'Configurada; vazio mantém a chave':'Configure sua chave';}
+      const label=document.querySelector('#creation-search-key-label');if(label)label.textContent='Chave API do '+names[provider];
+      const status=document.querySelector('#creation-search-key-status');if(status)status.textContent=(configured?'Chave configurada para este serviço.':'Nenhuma chave configurada para este serviço.')+' As chaves são salvas separadamente para cada serviço de busca.';
+      return;
+    }
+    const target=event.target;
+    if(["narration-api-provider","creation-voice-provider"].includes(target.id))return changeVoiceProvider(target);
+    if(['creation-review-narration','creation-review-captions'].includes(target.id)){C[target.id==='creation-review-narration'?'reviewNarration':'reviewCaptions']=target.checked;return;}
+    if(['creation-new-favorite','creation-review-favorite'].includes(target.id)){
+      const review=target.id==='creation-review-favorite';
+      const favorite=target.value===''?null:C.memory?.voices?.[Number(target.value)];
+      if(target.value!==''&&!favorite)return;
+      const value=favorite?recipeText(favoriteRecipe(favorite)):review?recipeText(C.project?.narration_preview?.voice_config||C.project?.voice_config||{}):'';
+      const editor=document.querySelector(review?'#creation-review-voice-json':'#creation-new-voice-json');if(editor)editor.value=value;
+      if(review){C.reviewDrafts[narrationKey()]=value;updateNarrationApproval();}else{C.newVoiceJSON=value;C.newFavorite=target.value;}
+    }
+  });
   document.addEventListener("submit",async event=>{
     if(!["creation-new","creation-settings","creation-narration-settings"].includes(event.target.id))return;
     event.preventDefault();const button=event.target.querySelector('button[type="submit"]');button.disabled=true;
     try {
       if(event.target.id==="creation-narration-settings"){await saveNarrationSettings();await mountNarrationSettings(document.querySelector("#narration-settings"));toast("Configuração de narração salva.","ok");}
       else if(event.target.id==="creation-settings"){await saveServices();drawServices();toast("Serviços salvos.","ok");}
-      else {if(!C.cid)throw Error("Escolha um canal primeiro.");const p=await send("/api/creation/projects",{creator:C.cid,theme:C.theme,duration:Number(C.duration),references:C.references,brief:C.brief});C.pid=p.id;await load();}
+      else {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");const voice_config=parseRecipe(document.querySelector('#creation-new-voice-json')?.value??C.newVoiceJSON,true);const p=await send("/api/creation/projects",{creator:cid,theme:C.theme,duration:Number(C.duration),references:C.references,brief:C.brief,voice_config,caption_style:C.captionStyle,review_narration:C.reviewNarration,review_captions:C.reviewCaptions});if(C.cid!==cid){C.drafts[cid]={...(C.drafts[cid]||{}),pid:p.id,section:'projects'};return;}C.pid=p.id;setSection('projects');await load();}
     }catch(error){toast(error.message,"bad");}finally{button.disabled=false;}
   });
 
   function refresh(projects) {
     if(!document.querySelector("#creation-panel"))return;
-    if(Array.isArray(projects)){C.projects=projects;drawList();const current=projects.find(p=>p.id===C.pid&&p.creator===C.cid);if(current){C.project=current;drawProject();}}
+    if(Array.isArray(projects)){C.projects=projects.filter(p=>p.creator===C.cid);drawList();const current=C.projects.find(p=>p.id===C.pid);if(current){C.project=current;drawProject();}}
   }
   return {mount,refresh,mountNarrationSettings};
 })();

@@ -7,6 +7,8 @@ Monte e renderize o piloto obrigatoriamente em vertical 9:16, inclusive em resol
 
 Use “03_roteiro_integrado.md”, a narração gerada e os materiais documentados para montar uma versão completa de revisão.
 
+A narração deve vir de uma única requisição de síntese e uma só voz. Use o arquivo integral aprovado como uma faixa contínua, sem colar falas, misturar tomadas ou refazer trechos. As cenas e legendas seguem os tempos reconhecidos nesse áudio. Se for necessário mudar a voz ou o texto narrado, retorne à etapa 3 e solicite uma nova tomada integral e nova aprovação.
+
 Neste fluxo, “piloto” significa o vídeo inteiro com edição completa, podendo ser renderizado em resolução menor para agilizar a revisão. Uma amostra curta só substitui esse piloto se o usuário solicitar.
 
 PROCEDIMENTO
@@ -72,3 +74,6 @@ Pergunte somente o que estiver ambíguo. Execute os pedidos claros que forem ind
 Registre o feedback, preserve versões anteriores e gere uma nova revisão quando necessário. Diferencie correções deste projeto de preferências que devem entrar na memória permanente.
 
 Prossiga para a entrega final após aprovação explícita do piloto ou instrução explícita para finalizar com alterações determinadas.
+
+ATUALIZAÇÃO — APROVAÇÃO DAS LEGENDAS
+Respeitar a aprovação da narração quando essa revisão estiver habilitada. Usar os estilos existentes do PeakCut (Bounce, Hype e Clean), com os mesmos templates ASS no FFmpeg na prévia e no vídeo final. Alinhar as palavras ao áudio real; não inventar timestamps. Quando a revisão das legendas estiver habilitada, apresentar um trecho real em 9:16 e uma imagem com a legenda no estilo selecionado e aguardar aprovação antes do piloto completo. Informar divergências de transcrição. Trocar estilo, mídia relevante ou áudio exige uma nova prévia correspondente; a aprovação é vinculada aos arquivos e configurações exatos. Continuar consultando todos os documentos e prompts da etapa.

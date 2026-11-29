@@ -126,7 +126,7 @@ def install(app, quota, throttle):
         mutate()
         if creation.key(project) in creation._active:
             raise HTTPException(409, 'O projeto está em execução. Aguarde ou interrompa antes de alterar.')
-        if action in ('confirm_niche', 'advance_references', 'deepen_research', 'restart', 'approve') and project.get('pending_operation'):
+        if action in ('confirm_niche', 'advance_references', 'deepen_research', 'restart', 'approve', 'approve_narration', 'retry_narration', 'select_voice', 'preview_captions', 'approve_captions') and project.get('pending_operation'):
             project['history'].append({'action': 'replace_pending_request', 'request': project.pop('pending_operation')})
         if action == 'confirm_niche':
             guarded(creation.confirm_niche, cid, body.get('niche', ''))
@@ -152,6 +152,22 @@ def install(app, quota, throttle):
             store.save(project)
         elif action == 'feedback':
             return guarded(creation.queue_feedback, project, body.get('text', ''), remember=body.get('remember') is True)
+        elif action == 'approve_narration':
+            guarded(creation.previews.approve_narration, project, body.get('sha256'),
+                    save_favorite=body.get('save_favorite') is True, name=body.get('name', ''))
+        elif action in ('retry_narration', 'select_voice'):
+            guarded(creation.previews.select_voice, project, body.get('voice_config'))
+        elif action == 'preview_captions':
+            from .render import STYLES
+            if body.get('style') not in STYLES:
+                raise HTTPException(400, 'Escolha um estilo de legenda disponível no PeakCut.')
+            if not project.get('integrated'):
+                raise HTTPException(400, 'Gere e revise a narração antes da prévia das legendas.')
+            creation.invalidate(project, 4)
+            project.update(caption_style=body['style'], review_captions=True, stage=4, status='ready')
+            store.save(project)
+        elif action == 'approve_captions':
+            guarded(creation.previews.approve_captions, project, body.get('sha256'))
         elif action == 'approve':
             if type(body.get('revision')) is not int:
                 raise HTTPException(400, 'Informe a versão exata do piloto.')
@@ -219,7 +235,8 @@ def install(app, quota, throttle):
             raise HTTPException(404)
         # Files are downloaded/rendered as data, never executable HTML from an external page.
         types = {'.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.srt': 'text/plain',
-                 '.md': 'text/plain', '.json': 'application/json', '.txt': 'text/plain'}
+                 '.md': 'text/plain', '.json': 'application/json', '.txt': 'text/plain',
+                 '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
         return FileResponse(path, media_type=types.get(path.suffix, 'application/octet-stream'),
                             filename=path.name if download else None,
                             headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})

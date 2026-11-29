@@ -3,6 +3,36 @@
 A aba transforma um tema em vídeo vertical 9:16 usando pesquisa pública, documentos
 versionados, narração por API e montagem local com FFmpeg e Remotion. Ela não publica no canal.
 
+Abra um canal existente e selecione **Criar vídeo** nas abas do canal. Projetos,
+memória e rascunhos ficam vinculados ao canal aberto; não há seletor de canal nessa aba.
+
+O submenu separa Novo vídeo, Projetos, Memória do canal e Pesquisa, voz e revisão.
+A barra linear mostra o avanço do projeto selecionado por etapas, com a porcentagem
+baseada nas fontes consultadas, falas revisadas e eventos do render. Cada etapa ocupa
+20% do fluxo; a barra não estima tempo restante. A revisão humana do piloto fica em
+80%, e 100% exige a exportação final verificada. Refazer uma etapa pode reduzir o avanço.
+
+## Revisões antes do piloto
+
+Novos projetos oferecem revisão de narração e de legendas, ambas habilitadas por padrão.
+A etapa 3 apresenta o áudio integral real, com suas pausas. O usuário pode aprovar,
+pedir uma nova tomada com a mesma receita ou editar o JSON e escolher outra voz favorita.
+Salvar a voz aprovada guarda serviço, modelo, voz, velocidade, direção, controles JSON
+suportados, diretrizes usadas por fala e uma referência à amostra. Chaves ficam separadas.
+Receitas de modelos generativos podem produzir variações mesmo com os mesmos ajustes.
+
+Após a aprovação da narração, a etapa 4 apresenta um trecho curto em 9:16 e uma imagem
+com o estilo de legenda escolhido. Bounce, Hype e Clean usam os mesmos templates ASS
+de Estilo de legenda, tanto na prévia quanto na exportação. As palavras têm tempos
+obtidos por reconhecimento da fala real, com cache por áudio; divergências são informadas.
+O primeiro uso do idioma pode baixar o modelo de transcrição já utilizado pelo PeakCut.
+Somente a aprovação da prévia correspondente permite montar o piloto completo quando
+a revisão está habilitada. Mudar áudio, receita, estilo ou mídias invalida a aprovação relevante.
+Projetos antigos mantêm seu fluxo até o usuário solicitar uma nova revisão.
+
+O JSON aceita somente controles suportados pelo serviço escolhido. Campos não aplicáveis,
+credenciais, cabeçalhos, URLs ou substituições do texto narrado são recusados.
+
 As diretrizes de edição foram atualizadas para **FFmpeg + Remotion**, com timeline
 JSON validada com Pydantic no Python e composição visual `PeakCutVertical` no
 projeto `my-video/`. FFmpeg prepara as mídias, mixa o áudio e finaliza o MP4.
@@ -10,6 +40,16 @@ O contrato, a divisão de tarefas e os critérios de integração estão em
 [Diretrizes de edição FFmpeg/Remotion](edicao-ffmpeg-remotion.md).
 
 ## Configuração
+
+Em Pesquisa, voz e revisão, selecione SerpAPI, Tavily ou Scrape.do em Serviço de busca
+e salve a chave correspondente. Cada serviço mantém sua própria chave; trocar de
+serviço não transfere a credencial anterior. Campo vazio preserva a chave daquele
+serviço. A chave antiga do SerpAPI é migrada automaticamente. Os resultados em cache
+ficam separados por serviço. No Scrape.do, imagens vêm dos resultados inline quando
+disponíveis; a pesquisa continua consultando páginas e outros acervos para obter mídias.
+No modo local, as variáveis `PEAKCUT_SERPAPI_KEY`, `PEAKCUT_TAVILY_KEY` e
+`PEAKCUT_SCRAPEDO_KEY` também aceitam o sufixo `_FILE`. `PEAKCUT_SEARCH_KEY` continua
+valendo para SerpAPI. Essas variáveis não são copiadas para as configurações salvas.
 
 Na instalação, execute `npm ci` e `npm exec remotion browser ensure` dentro de
 `my-video/`, usando uma versão de Node compatível com seu `package.json`. O navegador
@@ -19,7 +59,7 @@ Não é necessário manter o Remotion Studio aberto.
 
 1. Configure a IA de texto nas configurações gerais do PeakCut.
 2. Em **Configurações → IA → Narração do vídeo**, configure a chave específica de
-   ElevenLabs ou OpenAI, o modelo e a voz. Isso não altera a assinatura ou API
+   ElevenLabs, OpenAI ou Gemini / Google AI Studio, o modelo e a voz. Isso não altera a assinatura ou API
    selecionada para a IA de texto.
 3. Abra **Criar vídeo → Pesquisa, voz e revisão** para configurar SerpAPI, consultar
    vozes, ouvir amostras e ajustar a interpretação.
@@ -32,10 +72,19 @@ As chaves de cada usuário ficam em sua área de dados, fora do repositório, e 
 entram nos prompts ou documentos. Em modo local, as variáveis documentadas em
 `.env.example` também podem fornecer chaves. Ao trocar a empresa que fornece a
 voz, configure a chave correspondente; a chave anterior não é reaproveitada.
+Deixar o campo de chave vazio mantém a chave salva para o mesmo serviço.
+Para narração Gemini em modo local, use `PEAKCUT_CREATION_GEMINI_KEY` ou
+`PEAKCUT_CREATION_GEMINI_KEY_FILE`. Essa configuração é separada da chave de
+revisão audiovisual. Ao selecionar Gemini pela primeira vez na sessão, os campos
+sugerem `gemini-2.5-flash-preview-tts` e `Kore`. Cada serviço mantém seu próprio
+rascunho de modelo e voz durante a sessão: ao voltar para ele, os valores
+personalizados reaparecem, sem guardar a chave nesse rascunho. Confira um modelo
+TTS disponível na sua conta antes de gerar a amostra.
 
 As integrações seguem as documentações de [SerpAPI](https://serpapi.com/search-api),
 [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert),
-[OpenAI Speech](https://developers.openai.com/api/reference/python/resources/audio/subresources/speech/methods/create)
+[OpenAI Speech](https://developers.openai.com/api/reference/python/resources/audio/subresources/speech/methods/create),
+[Gemini para narração](https://ai.google.dev/gemini-api/docs/speech-generation)
 e [Gemini para vídeo](https://ai.google.dev/gemini-api/docs/video-understanding).
 Serviços externos podem cobrar pelo uso. A OpenAI anunciou encerramento dos modelos
 legados de Speech em 6 de janeiro de 2027; o adaptador usa `/v1/audio/speech` e exige
@@ -43,6 +92,8 @@ um modelo compatível com esse endpoint, não um modelo Realtime.
 
 Direção textual e parâmetros de interpretação dependem do provedor. O adaptador
 ElevenLabs não converte automaticamente instruções livres em SSML ou tags faladas.
+O adaptador Gemini envia a interpretação em texto livre e a velocidade como
+orientação ao modelo; isso não garante um tempo exato nem suporte a SSML.
 O documento de narração registra as capacidades aplicadas.
 
 ## Instruções e documentos
@@ -63,13 +114,20 @@ Páginas extensas são identificadas como consulta parcial, com cobertura regist
 
 ## Produção e revisão
 
-O fluxo pesquisa, cria roteiro, produz áudio por fala, mede os tempos e monta o piloto
+O fluxo pesquisa, cria roteiro, produz a narração inteira em uma única requisição com uma só voz, mede os tempos e monta o piloto
 completo em 540×960. A exportação final usa 1080×1920 a 30 fps. O catálogo de edição
 inclui recorte/composição, Ken Burns, cortes, fades, crossfade, slide, títulos,
 lower thirds, chamadas para ação, comparações, legendas, trilha e efeitos. Legendas
 por palavra exigem timestamps reais; o fluxo de voz usa legendas por segmento
 quando o provedor não fornece alinhamento. Operações são dados validados, não
 comandos livres nem código React gerado por projeto.
+
+Cada tomada de voz usa `single_request_v1`: texto integral, receita única e um arquivo contínuo.
+A prévia toca esse próprio arquivo; a montagem usa uma única faixa de narração.
+As marcações por fala orientam a interpretação e a sincronização das imagens, sem gerar sínteses separadas.
+Uma falha ou resultado incerto não dispara outra síntese automaticamente. Uma nova prévia solicitada pelo usuário
+gera outra tomada integral; nenhuma fala é remendada. O limite conservador desta integração é de 4.096 caracteres
+para o texto completo: acima disso, a etapa para e pede ajuste, sem dividir em requisições.
 
 A timeline canônica v2 fica no projeto junto aos manifestos do render: mídias,
 hashes, templates, versões dos motores, áudio medido e verificações. O backend

@@ -1,0 +1,78 @@
+/* Review controls use real project hashes and preserve complete safe voice recipes. */
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const recipe={provider:'elevenlabs',model:'eleven_multilingual_v2',voice:'voice-one',speed:1.1,direction:'Tom calmo',stability:.7,similarity_boost:.8,style:.2,use_speaker_boost:false,request_config:{seed:42}};
+const favorite={...recipe,id:'favorite-1',name:'Minha voz calma',at:1,source:'user'};
+const settings={search:{},voice:{...recipe,has_key:true},review:{},max_context_chars:240000};
+let project={id:'pa',creator:'a',theme:'Céu azul',status:'waiting_narration',stage:3,artifacts:{},documents:{},voice_config:recipe,caption_style:'clean',review_narration:true,review_captions:true,narration_preview:{audio:'audio/narration.mp3',sha256:'voice-hash',voice_config:recipe}};
+const nodes=Object.fromEntries(['panel','project','list','memory','services','progress','pane-new','pane-projects','pane-memory','pane-services','new-voice-controls','new-captions'].map(id=>['#creation-'+id,{innerHTML:''}]));
+const listeners={},sent=[],errors=[];
+const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+const context=vm.createContext({window:{},S:{creators:[{id:'a',style:'clean'},{id:'b'}],status:{styles:{bounce:'Bounce',hype:'Hype',clean:'Clean'}}},esc:escape,capPrev:style=>`<span>existing-${style}</span>`,
+ document:{querySelector:s=>nodes[s]||null,addEventListener:(event,fn)=>listeners[event]=fn},
+ api:async url=>url==='/api/creation/projects'?[project]:url==='/api/creation/settings'?structuredClone(settings):url.includes('/memory/')?{niche:'Ciência',preferences:[],voices:[favorite]}:project,
+ send:async (url,body,method)=>{sent.push({url,body,method});return url.endsWith('/decision')?project:url.includes('/memory/')?{voices:[favorite],preferences:[]}:url==='/api/creation/settings'?structuredClone(settings):project;},
+ toast:(message,kind)=>{if(kind==='bad')errors.push(message);}});
+vm.runInContext(fs.readFileSync('web/creation.js','utf8'),context);
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const click=(action,extra={})=>listeners.click({target:{closest:()=>({dataset:{create:action,...extra}})},preventDefault(){}});
+const change=(id,value)=>listeners.change({target:{id,value}});
+const submit=()=>listeners.submit({target:{id:'creation-new',querySelector:()=>({disabled:false})},preventDefault(){}});
+(async()=>{
+ context.window.PeakCutCreation.mount('a');await settle();
+ assert.match(nodes['#creation-new-voice-controls'].innerHTML,/Minha voz calma/);
+ assert.match(nodes['#creation-panel'].innerHTML,/creation-review-narration/);
+ assert.match(nodes['#creation-new-captions'].innerHTML,/existing-clean/);
+ nodes['#creation-new-voice-json']={value:''};
+ await change('creation-new-favorite','0');
+ assert.equal(sent.length,0,'Selecting a favorite must not call a service');
+ assert.deepEqual(JSON.parse(nodes['#creation-new-voice-json'].value),recipe);
+ await submit();
+ assert.deepEqual(JSON.parse(JSON.stringify(sent[0].body.voice_config)),recipe);
+ assert.equal(sent[0].body.caption_style,'clean');
+ assert.equal(sent[0].body.review_narration,true);assert.equal(sent[0].body.review_captions,true);
+ assert.match(nodes['#creation-project'].innerHTML,/<audio[^>]*audio\/narration.mp3/);
+ assert.match(nodes['#creation-project'].innerHTML,/data-create="approve-narration"/);
+ assert.doesNotMatch(nodes['#creation-project'].innerHTML,/data-create="run"/);
+ let writes=0,projectHTML=nodes['#creation-project'].innerHTML;
+ Object.defineProperty(nodes['#creation-project'],'innerHTML',{get:()=>projectHTML,set:value=>{writes++;projectHTML=value},configurable:true});
+ context.window.PeakCutCreation.refresh([{...project,progress:{percent:58,label:'Narração'},updated:123}]);
+ assert.equal(writes,0,'A progress update must preserve the narration player and pending editor');
+ nodes['#creation-save-approved-voice']={checked:true};nodes['#creation-approved-voice-name']={value:'Voz aprovada'};
+ await click('approve-narration');
+ assert.equal(sent.at(-1).body.sha256,'voice-hash');assert.equal(sent.at(-1).body.save_favorite,true);assert.equal(sent.at(-1).body.name,'Voz aprovada');
+ nodes['#creation-review-voice-json']={value:JSON.stringify({...recipe,request_config:{seed:84}})};
+ await click('retry-narration');
+ assert.equal(sent.at(-1).body.voice_config.request_config.seed,84);
+ assert.equal(sent.at(-1).body.voice_config.use_speaker_boost,false,'Retry must preserve an explicitly disabled speaker boost');
+ const beforeChangedApproval=sent.length;
+ await click('approve-narration');
+ assert.equal(sent.length,beforeChangedApproval,'An edited recipe cannot approve the previous audio');
+ const before=sent.length;
+ nodes['#creation-review-voice-json'].value=JSON.stringify({...recipe,request_config:{api_key:'do-not-transmit'}});
+ await click('retry-narration');
+ assert.equal(sent.length,before);assert.match(errors.at(-1),/chave|credencial/i);
+ project={...project,status:'waiting_captions',stage:4,captions_preview:{video:'previews/captions.mp4',image:'previews/captions.jpg',sha256:'caption-hash',style:'clean'}};
+ context.window.PeakCutCreation.refresh([project]);
+ assert.match(nodes['#creation-project'].innerHTML,/previews\/captions.mp4/);assert.match(nodes['#creation-project'].innerHTML,/previews\/captions.jpg/);
+ assert.match(nodes['#creation-project'].innerHTML,/data-create="approve-captions"/);
+ await click('caption-style',{scope:'review',style:'hype'});
+ await click('preview-captions');
+ assert.equal(sent.at(-1).body.action,'preview_captions');assert.equal(sent.at(-1).body.style,'hype');
+ const beforeApprove=sent.length;
+ await click('approve-captions');
+ assert.equal(sent.length,beforeApprove,'Changing a style must require a new matching preview');
+ await click('caption-style',{scope:'review',style:'clean'});
+ await click('approve-captions');
+ assert.equal(sent.at(-1).body.sha256,'caption-hash');
+ await click('favorite',{index:'0'});
+ assert.equal(sent.at(-1).url,'/api/creation/settings');
+ assert.equal(sent.at(-1).body.replace_voice,true,'Applying a favorite must replace previous voice controls');
+ assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1).body.voice)),recipe);
+ for(const [id,value] of Object.entries({provider:recipe.provider,model:recipe.model,id:recipe.voice,speed:recipe.speed,direction:recipe.direction}))nodes['#creation-voice-'+id]={value:String(value)};
+ nodes['#creation-context']={value:'240000'};
+ await click('save-favorite');
+ assert.equal(sent.at(-1).body.voices.at(-1).use_speaker_boost,false,'Saving a favorite must preserve false controls');
+ console.log('PASS voice recipe reuse, narration review hashes, secret rejection, native styles and caption preview approval');
+})().catch(error=>{console.error(error);process.exitCode=1;});

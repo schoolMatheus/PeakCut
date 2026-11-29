@@ -51,6 +51,22 @@ test("canonical overlap retains 300 absolute frames and fills clip defaults", ()
   assert.equal(parsed.format.durationInFrames, 300);
   assert.equal(parsed.tracks[0].clips[1].startFrame, 171);
   assert.deepEqual(parsed.tracks[0].clips[0].focus, { x: 0.5, y: 0.5 });
+  assert.equal(parsed.format.captionStyle, "segment_v1");
+});
+test("native caption styles require aligned words and remain in the shared contract", () => {
+  for (const style of ["bounce", "hype", "clean"]) {
+    const t = timeline();
+    t.format.captionStyle = style;
+    t.tracks.push({ id: "captions", type: "captions", clips: [
+      { id: "caption", startFrame: 0, durationInFrames: 60, text: "O céu" },
+    ] });
+    assert.equal(timelineSchema.safeParse(t).success, false);
+    t.tracks[1].clips[0].words = [
+      { text: "O", startFrame: 3, endFrame: 15 },
+      { text: "céu", startFrame: 16, endFrame: 27 },
+    ];
+    assert.equal(timelineSchema.parse(t).format.captionStyle, style);
+  }
 });
 test("rejects unknown executable input, invalid references, gaps and undeclared overlaps", () => {
   for (const change of [
