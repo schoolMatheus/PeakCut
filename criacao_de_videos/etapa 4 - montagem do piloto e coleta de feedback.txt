@@ -15,6 +15,8 @@ PROCEDIMENTO
 
 1. Obtenha os vídeos, imagens, músicas e efeitos necessários, registrando a relação entre os arquivos locais e seus IDs de origem.
 
+Inclua trechos relevantes de vídeos de outros criadores quando disponíveis e adequados ao roteiro. Se faltar uma opção de vídeo para a cena, faça uma busca visual no YouTube, sem depender apenas de imagens ou de vídeos aprovados como referência factual. Registre em “04_trechos_utilizados.md” a URL original, o autor/canal conhecido, a cena, o intervalo efetivamente usado na fonte e na timeline, além de repetições e limitações. Não invente autoria ou alegue ter inspecionado conteúdo apenas com base no título. Identifique a substituição por imagem ou outra mídia quando nenhum vídeo adequado puder ser incorporado. Preserve a revisão audiovisual do piloto e a aprovação humana.
+
 2. Quando precisar localizar alternativas, pesquise principalmente no YouTube e no Google, sem se limitar a eles. Preserve o papel narrativo e a adequação visual de cada substituição.
 
 Pesquisas complementares de mídia não autorizam acrescentar novos fatos à narração. Registre os novos materiais em um complemento da documentação de pesquisa.

@@ -52,6 +52,8 @@ PROCEDIMENTO
 
 8. Descreva explicitamente que tipo de imagem deve acompanhar cada trecho: registro real, arquivo histórico, detalhe, comparação, mapa, gráfico, captura de tela ou outra representação adequada.
 
+Dê preferência a trechos relevantes de vídeos de outros criadores disponíveis no catálogo, combinando-os com imagens e gráficos quando isso ajudar a explicação. Não force um vídeo irrelevante só por ser vídeo. Para cada trecho, associe o MID, a URL e o autor/canal disponível, o início na fonte e sua duração prevista; diferencie o tempo na fonte do tempo no vídeo final. Preserve o contexto do material e planeje sua adaptação a 9:16. Mantenha o áudio original mudo por padrão para preservar a narração integral aprovada. Candidatos apenas visuais não fundamentam novas afirmações.
+
 Não apresente imagens meramente ilustrativas como se fossem registro do acontecimento narrado.
 
 ENTREGÁVEL

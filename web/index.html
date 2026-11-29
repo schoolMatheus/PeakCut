@@ -957,6 +957,20 @@ dialog[open]{animation:fadein .16s ease}
 .creation-progress-heading strong{font-size:16px;font-weight:500;flex:none}
 .creation-meter{height:8px;overflow:hidden;background:var(--muted);border-radius:4px}
 .creation-meter>span{display:block;height:100%;background:var(--brand);transition:width .2s ease}
+.creation-timeline{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));list-style:none;padding:0;margin:20px 0 16px;gap:0}
+.creation-step{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;min-width:0;padding:0 8px}
+.creation-step:not(:last-child)::after{content:"";position:absolute;height:2px;top:13px;left:calc(50% + 18px);right:calc(-50% + 18px);background:var(--line-2)}
+.creation-step.is-complete::after{background:var(--brand)}
+.creation-step-marker{display:grid;place-items:center;width:28px;height:28px;flex:none;border:1px solid var(--line-2);border-radius:50%;background:var(--bg);color:var(--dim);font-size:13px;font-weight:500}
+.creation-step-copy{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.creation-step-name{font-size:14px;color:var(--dim)}
+.creation-step-state{font-size:12px;line-height:1.4;color:var(--dim)}
+.creation-step.is-complete .creation-step-marker{background:var(--brand-soft);border-color:var(--brand-line);color:var(--brand-deep)}
+.creation-step.is-current .creation-step-marker{background:var(--brand);border-color:var(--brand-deep);color:var(--brand-ink)}
+.creation-step.is-current .creation-step-name{font-weight:500;color:var(--text)}
+.creation-step.is-current .creation-step-state{color:var(--brand-deep)}
+@media(max-width:600px){.creation-timeline{grid-template-columns:1fr;gap:16px}.creation-step{flex-direction:row;align-items:flex-start;gap:12px;text-align:left;padding:0}.creation-step:not(:last-child)::after{top:32px;left:13px;right:auto;bottom:-12px;width:2px;height:auto}.creation-step-copy{padding-top:3px}}
+@media(prefers-reduced-motion:reduce){.creation-meter>span{transition:none}}
 .creation-progress .help{margin-top:8px}.creation-progress .creation-progress-note{margin-top:4px;color:var(--dim)}
 .creation-pane[hidden]{display:none}.creation-pane h2{font-size:20px;font-weight:500}
 .creation-pane .creation-form{max-width:900px}.creation-pane .row{flex-wrap:wrap}
@@ -1014,7 +1028,7 @@ dialog[open]{animation:fadein .16s ease}
 <script src="/assets/pt-br.js?v=20261118-2"></script>
 <script src="/assets/i18n.js?v=20261118-2"></script>
 <script src="/assets/gradient-ascii.js"></script>
-<script src="/assets/creation.js?v=20261128-4"></script>
+<script src="/assets/creation.js?v=20261128-5"></script>
 <script>
 /* ============================================================ helpers */
 const $ = (s, r = document) => r.querySelector(s);

@@ -315,7 +315,8 @@ def search_google(query, settings, *, images=False):
 def search_youtube(query, limit=6):
     with youtube_session({'playlistend': limit, 'extract_flat': True}, byte_limit=20_000_000) as ydl:
         data = ydl.extract_info(f'ytsearch{limit}:{query}', download=False)
-    return [{'url': f"https://www.youtube.com/watch?v={v['id']}", 'title': v.get('title') or ''}
+    return [{'url': f"https://www.youtube.com/watch?v={v['id']}", 'title': v.get('title') or '',
+             'author': v.get('channel') or v.get('uploader') or '', 'duration': v.get('duration')}
             for v in data.get('entries') or [] if v and re.fullmatch(r'[\w-]{11}', str(v.get('id', '')))]
 
 

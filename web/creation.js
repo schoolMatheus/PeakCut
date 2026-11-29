@@ -6,6 +6,7 @@ window.PeakCutCreation = (() => {
   const sections={new:"Novo vídeo",projects:"Projetos",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
   const voiceFields=['provider','model','voice','speed','direction','stability','similarity_boost','style','use_speaker_boost','request_config'];
   const captionStyles=['bounce','hype','clean'];
+  const creationStages=['Pesquisa','Roteiro','Narração','Montagem e revisão','Exportação'];
   const base = () => `/api/creation/projects/${encodeURIComponent(C.cid)}/${encodeURIComponent(C.pid)}`;
   const file = (name, download=false) => base() + "/files/" + name.split("/").map(encodeURIComponent).join("/") + (download ? "?download=1" : "");
   const button = (action, text, extra="", primary=false) => `<button type="button" class="btn ${primary ? "primary" : ""}" data-create="${action}" ${extra}>${esc(text)}</button>`;
@@ -99,10 +100,18 @@ window.PeakCutCreation = (() => {
     const p=C.section==='new'?null:C.project;
     const fallback=p?(p.status==='done'?100:['waiting_feedback','waiting_clarification'].includes(p.status)?80:Math.max(0,Math.min(80,((p.stage||1)-1)*20))):0;
     const percent=Math.max(0,Math.min(100,Math.round(Number(p?.progress?.percent??fallback)||0)));
-    const stage=p?.progress?.label||(['Pesquisa','Roteiro','Narração','Montagem e revisão','Exportação'][Math.max(0,(p?.stage||1)-1)]);
+    const currentStage=p?Math.max(1,Math.min(creationStages.length,Number(p.stage)||1)):0;
+    const stage=p?.progress?.label||creationStages[Math.max(0,currentStage-1)];
     const detail=p?`${stage} · ${labels[p.status]||p.status}`:'Informe um tema para iniciar a criação.';
+    const timeline=creationStages.map((name,index)=>{
+      const number=index+1, complete=!!p&&(p.status==='done'||number<currentStage);
+      const current=!!p&&p.status!=='done'&&number===currentStage;
+      const state=complete?'Concluída':current?(labels[p.status]||'Etapa atual'):!p&&number===1?'Não iniciada':'A seguir';
+      return `<li class="creation-step ${complete?'is-complete':current?'is-current':'is-upcoming'}"${current?' aria-current="step"':''}><span class="creation-step-marker" aria-hidden="true">${complete?'✓':number}</span><span class="creation-step-copy"><span class="creation-step-name">${esc(name)}</span><span class="creation-step-state">${esc(state)}</span></span></li>`;
+    }).join('');
     target.innerHTML=`<div class="creation-progress-heading"><span>${p?esc(p.theme):'Progresso da criação'}</span><strong>${percent}%</strong></div>
       <div class="creation-meter" role="progressbar" aria-label="Progresso da criação do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${esc(percent+'% · '+detail)}"><span style="width:${percent}%"></span></div>
+      <ol class="creation-timeline" aria-label="Etapas da criação do vídeo">${timeline}</ol>
       <p class="help">${esc(detail)}</p><p class="help creation-progress-note">Avanço por etapas concluídas; não representa o tempo restante.</p>`;
   }
 

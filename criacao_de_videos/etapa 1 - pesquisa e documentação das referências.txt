@@ -37,6 +37,8 @@ Uma referência pode cumprir mais de uma função, mas inspiração visual não 
 
 8. Procure também vídeos, imagens, músicas e efeitos sonoros compatíveis com o tema. Registre os materiais úteis, seus links originais, trechos ou timecodes relevantes, qualidade aparente e condições de uso identificadas.
 
+Faça consultas visuais específicas no YouTube para localizar trechos de vídeos de outros criadores, além das consultas usadas para fundamentar o tema. Não restrinja a busca ao canal do usuário. Registre esses resultados no catálogo de mídias, incluindo título, canal/autor quando disponível e URL de origem. Um vídeo sem transcrição ou descrição suficiente pode continuar como candidato visual; isso não o transforma em uma referência factual consultada nem conta para o mínimo de 20 referências. Timecodes sugeridos sem inspeção devem ser identificados como pendentes de verificação.
+
 9. Prepare o catálogo de mídia para a edição por FFmpeg e Remotion. Para cada candidato, anote tipo, procedência, trecho útil e adequação ao recorte 9:16. Quando houver inspeção real, registre duração, dimensões, fps, presença de áudio e restrições técnicas. Marque metadados apenas estimados como não verificados. IDs MID-001 etc. serão resolvidos em arquivos locais pelo backend antes do render; o agente não gera comandos de download ou edição.
 
 Inclua candidatos de trilha e efeitos sonoros e referências visuais úteis para os templates. Não confunda referência estética, asset disponível e template efetivamente implementado. Detecção de cenas ou transcrição com timestamps são recursos auxiliares quando disponíveis; não declare essas análises realizadas sem saída real da ferramenta.

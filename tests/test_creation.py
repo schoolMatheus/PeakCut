@@ -186,6 +186,7 @@ class Storage(unittest.TestCase):
         Image.new('RGB', (32,32)).save(asset)
         p['media_catalog'] = [{'id': 'MID-001', 'url': 'upload://one', 'path': 'assets/upload.jpg', 'kind': 'image'}]
         with patch.object(creation.web, 'search_google', return_value=[]), patch.object(creation.web, 'search_commons', return_value=[]), \
+             patch.object(creation.web, 'search_youtube', return_value=[]), \
              patch.object(creation, 'ask', return_value={'media_id': 'MID-001', 'reason': 'Provided'}), \
              patch.object(creation.web, 'download_asset', side_effect=AssertionError('Local media must not be downloaded')):
             selected = creation.choose_asset(p, {'visual_query': 'a picture'})

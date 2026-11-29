@@ -18,6 +18,7 @@ S = '02_roteiro_audiovisual.md'
 N = '03_direcao_narracao.md'
 I = '03_roteiro_integrado.md'
 P = '04_revisao_piloto.md'
+V = '04_trechos_utilizados.md'
 F = '05_entrega_final.md'
 INPUTS = {0: [], 1: [], 2: [R], 3: [R, S], 4: [R, S, N, I], 5: [R, S, N, I, P]}
 _active = {}
@@ -78,7 +79,7 @@ def snapshot(project, stage, operation, extra=None):
     for name in ([R] if stage == 1 else [N, I] if stage == 3 else [P] if stage == 4 else []):
         if name in project['documents'] and name not in docs:
             docs.update(store.read_documents(project, [name]))
-    for name in (previews.NARRATION_DOC, previews.CAPTIONS_DOC):
+    for name in (previews.NARRATION_DOC, previews.CAPTIONS_DOC, V):
         if int(name[:2]) <= stage and name in project['documents'] and name not in docs:
             docs.update(store.read_documents(project, [name]))
     context = {'theme': project['theme'], 'duration': project['duration'], 'aspect': '9:16',
@@ -214,17 +215,34 @@ def google_results(project, query, *, images=False):
     return copy.deepcopy(cache[cache_key])
 
 
+def youtube_results(project, query):
+    from .creation_footage import youtube_results as discover
+    return discover(project, query)
+
+
+def record_footage(project, canonical):
+    from .creation_footage import record
+    record(project, canonical)
+
+
 def research(project):
     announce(project, 'Preparando consultas e relendo as instruções de pesquisa.')
     plan = ask(project, 1, 'Planejar 5 a 8 consultas complementares para Google e YouTube, incluindo fontes primárias, '
                'perspectivas distintas e acervos. Referências fornecidas não limitam a pesquisa. '
-               'Inclua duas buscas de mídia e uma busca de trilha instrumental.',
+               'Inclua duas buscas visuais de trechos de vídeos de outros criadores e uma busca de trilha instrumental.',
                obj({'queries': arr(), 'media_queries': arr()}), {'user_references': project['references'],
                'already_consulted': [v['url'] for v in project.get('sources', [])], 'round': project.get('research_round', 0)})
     queries = [q for q in plan.get('queries', []) if isinstance(q, str) and q.strip()][:8]
     if len(queries) < 3:
         raise store.Pending('A IA não propôs consultas complementares suficientes. Retome a pesquisa.')
     seeds = [{'url': value} for value in project['references'] if value.startswith(('http://', 'https://'))]
+    for item in seeds:
+        if media.is_youtube(item['url']):
+            try:
+                url = web.youtube_video(item['url'])
+                _register_media(project, [{'url': url, 'source': url, 'kind': 'video', 'usage': 'unverified'}])
+            except ValueError:
+                pass
     found = []
     for query in queries:
         announce(project, 'Pesquisando na web: ' + query[:140])
@@ -234,7 +252,7 @@ def research(project):
             project.setdefault('research_notes', []).append('Consulta de busca indisponível: ' + query[:300] + '. ' + str(error))
             store.save(project)
     try:
-        found.extend(web.search_youtube(queries[0]))
+        found.extend(youtube_results(project, queries[0]))
     except Exception:
         project.setdefault('research_notes', []).append('A busca YouTube não respondeu nesta execução. Outras fontes foram pesquisadas.')
     for query in plan.get('media_queries', [])[:3]:
@@ -244,6 +262,10 @@ def research(project):
             except store.Pending as error:
                 project.setdefault('research_notes', []).append('Consulta de mídia indisponível: ' + query[:300] + '. ' + str(error))
                 store.save(project)
+    visual_queries = [q for q in plan.get('media_queries', []) if isinstance(q, str) and q.strip()][:2] or queries[1:3]
+    for query in visual_queries:
+        announce(project, 'Procurando trechos de outros criadores no YouTube: ' + query[:120])
+        youtube_results(project, query)
     sources = project.setdefault('sources', [])
     candidates = research_candidates(seeds, found)
     seed_urls = {web.canonical(v['url']) for v in seeds}
@@ -330,6 +352,8 @@ def script(project):
                  'transition_duration em segundos (até 2); original_volume de 0 a 1, mudo por padrão. '
                  'overlays opcionais: textos com template_id, at/duration em segundos relativos à cena e x/y normalizados. '
                  'Não solicitar comandos de shell. media_id deve existir no catálogo ou ser vazio com visual_query específico. '
+                 'Preferir trechos relevantes de vídeos de outros criadores do catálogo, combinando imagens e gráficos quando úteis. '
+                 'start é o início em segundos na fonte, não na timeline final; não alegar verificação de timecodes apenas sugeridos. '
                  'text é somente o título visual curto, com até 5 palavras; narration_plan contém a fala e sua intenção. '
                  'Tracks descrevem trilha/efeitos reais necessários: media_id disponível ou query para localizar, '
                  'kind music ou effect, at/duration em segundos, volume entre 0 e 1 e loop booleano.', SCRIPT)
@@ -451,6 +475,9 @@ def choose_asset(project, specification, kind='image'):
         return chosen
     query = specification.get('visual_query') or specification.get('query') or specification.get('description') or project['theme']
     options = [v for v in catalog if (v.get('kind', 'image') in ('image', 'video') if kind == 'image' else v.get('kind') == 'audio')]
+    if kind == 'image' and not chosen and not any(v.get('kind') == 'video' for v in options):
+        youtube_results(project, query)
+        options = [v for v in catalog if v.get('kind', 'image') in ('image', 'video')]
     if not chosen and len(options) < 3:
         candidates = web.search_google(query, store.settings()['search'], images=kind == 'image')
         if kind != 'image':
@@ -471,6 +498,8 @@ def choose_asset(project, specification, kind='image'):
             if not available:
                 raise store.Pending('Não foi possível obter uma mídia adequada para: ' + query[:150] + '. Envie uma mídia ao projeto ou refine a pesquisa.')
             selected = ask(project, 4, 'Selecionar mídia adequada à cena/faixa. Respeitar contexto e condições identificadas. '
+                           'Para cenas visuais, preferir um trecho de vídeo relevante de outro criador quando disponível; '
+                           'usar imagem ou gráfico se for mais adequado ao conteúdo. Não inventar autoria nem inspeção do vídeo. '
                            'Não tratar uso não verificado como licença. Retornar um media_id existente nas opções.',
                            obj({'media_id': STR, 'reason': STR}), {'specification': specification, 'options': available})
             chosen = next((v for v in available if v['id'] == selected.get('media_id')), None)
@@ -568,6 +597,7 @@ def pilot(project, repair_attempt=0):
         repair_render(project, {'code': 'timeline_invalid', 'message': str(error)})
         return pilot(project, repair_attempt=1)
     project['revision'] += 1
+    record_footage(project, timeline)
     project['approved_revision'] = None
     revision = project['revision']
     relative = f'renders/pilot-r{revision:04d}.mp4'
@@ -600,13 +630,16 @@ def pilot(project, repair_attempt=0):
                    'Inspeção técnica e análise audiovisual por modelo realizadas; revisão humana ainda pendente.',
                    {'revision': revision, 'technical': technical, 'audiovisual': report,
                     'render': rendered['manifest'],
-                    'substitutions': project.get('substitutions', []), 'media_catalog': project.get('media_catalog', [])}))
+                    'substitutions': project.get('substitutions', []), 'media_catalog': project.get('media_catalog', []),
+                    'footage_usage': project.get('footage_usage', [])}))
     if not report['ok']:
         if repair_attempt == 0:
             repair_render(project, {'code': 'audiovisual_review', 'review': report})
             return pilot(project, repair_attempt=1)
         raise store.Pending('A revisão automática encontrou problemas no piloto. Consulte o relatório, envie ajustes ou refaça a montagem.')
     project.update(status='waiting_feedback', message='Piloto completo disponível. Assista, envie ajustes ou aprove esta versão.')
+    if not project.get('footage_usage'):
+        project['message'] += ' Esta versão usa imagens; nenhum trecho de vídeo foi incorporado. Consulte o registro de mídias.'
     store.save(project)
 
 

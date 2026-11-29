@@ -114,6 +114,13 @@ Páginas extensas são identificadas como consulta parcial, com cobertura regist
 
 ## Produção e revisão
 
+A pesquisa inclui buscas visuais no YouTube para obter trechos de outros criadores, sem limitar-se ao canal do usuário.
+Os candidatos visuais são independentes das fontes factuais: um vídeo sem transcrição pode entrar no catálogo,
+mas não conta como referência consultada. As consultas são reaproveitadas nas retomadas e renovadas ao aprofundar a pesquisa.
+Roteiro e montagem preferem vídeos relevantes, com imagens e gráficos como complemento.
+O documento `04_trechos_utilizados.md` registra os intervalos reais usados na fonte e na timeline, a URL e a autoria disponível.
+Ausência de autoria, acesso ou verificação de conteúdo é registrada; nenhuma licença é presumida.
+
 O fluxo pesquisa, cria roteiro, produz a narração inteira em uma única requisição com uma só voz, mede os tempos e monta o piloto
 completo em 540×960. A exportação final usa 1080×1920 a 30 fps. O catálogo de edição
 inclui recorte/composição, Ken Burns, cortes, fades, crossfade, slide, títulos,
