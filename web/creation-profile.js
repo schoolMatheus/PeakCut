@@ -41,7 +41,7 @@ window.PeakCutCreationProfile=(()=>{
       <label class="f">Voz para este canal (opcional)<select data-profile-field="favorite"><option value="">Automática</option>${s.savedRecipe?`<option value="saved" ${p.voice_config&&favorite<0?'selected':''}>Voz salva no perfil · ${esc(s.savedRecipe.voice)}</option>`:''}${favorites.map((v,i)=>`<option value="${i}" ${favorite===i?'selected':''}>${esc(v.name||v.voice)}</option>`).join('')}</select></label>
       <p class="help">Sem uma voz favorita ou uma voz definida no serviço, a IA escolhe uma voz do catálogo para narrar com este perfil.</p>
       <div class="row">${btn('sample','Ouvir amostra com este perfil')}${btn('services','Configurar serviço de voz')}</div>
-      <div data-profile-sample>${s.sample?`<p class="help" role="${s.sample.error?'alert':'status'}">${esc(s.sample.message)}</p>`:''}
+      <div data-profile-sample>${s.sample?`<p class="help" role="status">${esc(s.sample.message)}</p>`:''}
       ${s.sample?.url?`<audio controls preload="metadata" aria-label="Amostra do perfil de voz" src="${esc(s.sample.url)}"></audio>`:''}</div>`;
     if(step===3)body=`<h3>Escolha os padrões dos próximos vídeos</h3>
       ${area('script_style','Como você gosta dos roteiros?',p.script_style,'Abertura, tipo de explicação, linguagem e chamadas para ação.')}
@@ -67,7 +67,8 @@ window.PeakCutCreationProfile=(()=>{
       s.sample={url:result.url,message:`Amostra pronta${result.voice?' · '+result.voice:''}. Use o player para ouvir novamente ou iniciar a reprodução.`};
     }catch(error){
       const reason=error.message==='Method Not Allowed'?'O servidor recusou a solicitação. Atualize a página e tente novamente.':error.message;
-      s.sample={error:true,message:'Não foi possível gerar a amostra. '+(reason||'Tente novamente.')};
+      s.sample=null;
+      if(current?.state===s&&current.target.isConnected)toast('Não foi possível gerar a amostra. '+(reason||'Tente novamente.'),'bad');
     }finally{
       s.busy=false;
       if(current?.state===s){
@@ -131,7 +132,9 @@ window.PeakCutCreationProfile=(()=>{
   });
   document.addEventListener('error',event=>{
     if(!event.target.matches?.('[data-profile-sample] audio')||!current?.target.contains(event.target))return;
-    current.state.sample={error:true,message:'Não foi possível carregar o áudio. Gere a amostra novamente.'};draw();
+    current.state.sample=null;
+    draw();
+    toast('Não foi possível carregar o áudio. Gere a amostra novamente.','bad');
   },true);
   document.addEventListener('click',event=>{const target=event.target.closest?.('[data-profile-action]');if(!target)return;event.preventDefault();action(target.dataset.profileAction,target);});
   document.addEventListener('submit',event=>{if(event.target.id!=='creation-profile-form')return;event.preventDefault();action(Number(current?.state.draft.step)===3?'complete':'next');});

@@ -72,7 +72,7 @@ window.PeakCutCreation = (() => {
       <label><input type="checkbox" id="creation-review-captions" data-creation-draft="reviewCaptions" ${C.reviewCaptions?'checked':''}> Validar uma prévia das legendas antes do piloto</label>
       <button class="btn primary" type="submit">Criar vídeo</button></form>
       </section>
-      <section id="creation-pane-projects" class="creation-pane" aria-label="Projetos" hidden><h2>Seus projetos</h2><div id="creation-list"></div><div id="creation-project"></div></section>
+      <section id="creation-pane-projects" class="creation-pane" aria-label="Projetos" hidden><div id="creation-list"></div><div id="creation-project"></div></section>
       <section id="creation-pane-setup" class="creation-pane" aria-label="Configurações de criação" hidden><div id="creation-profile"></div></section>
       <section id="creation-pane-memory" class="creation-pane" aria-label="Memória do canal" hidden><h2>Memória do canal</h2><div id="creation-memory"></div></section>
       <section id="creation-pane-services" class="creation-pane" aria-label="Pesquisa, voz e revisão" hidden><h2>Pesquisa, voz e revisão</h2>
@@ -132,8 +132,12 @@ window.PeakCutCreation = (() => {
 
   function drawList() {
     const target=document.querySelector("#creation-list"); if(!target)return;
-    const stamp=JSON.stringify(C.projects); if(stamp===C.listStamp)return; C.listStamp=stamp;
-    target.innerHTML=C.projects.length ? `<ul class="creation-projects">${C.projects.map(p=>`<li><button type="button" data-create="select" data-cid="${esc(p.creator)}" data-pid="${esc(p.id)}"><b>${esc(p.theme)}</b><span>${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5</span></button></li>`).join("")}</ul>` : `<p class="help">Seus vídeos em produção aparecerão aqui.</p>`;
+    const options=C.projects.filter(p=>p.id!==C.pid);
+    const stamp=JSON.stringify([C.pid,options]); if(stamp===C.listStamp)return; C.listStamp=stamp;
+    target.hidden=!!C.pid&&!options.length;
+    if(target.hidden){target.innerHTML="";return;}
+    const heading=C.pid?'Outros projetos':'Seus projetos';
+    target.innerHTML=`<h2>${heading}</h2>`+(options.length ? `<ul class="creation-projects">${options.map(p=>`<li><button type="button" data-create="select" data-cid="${esc(p.creator)}" data-pid="${esc(p.id)}"><b>${esc(p.theme)}</b><span>${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5</span></button></li>`).join("")}</ul>` : `<p class="help">Seus vídeos em produção aparecerão aqui.</p>`);
   }
 
   function applyProfileDefaults(){

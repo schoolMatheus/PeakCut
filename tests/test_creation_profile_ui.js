@@ -3,11 +3,13 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const escape=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const empty=()=>({version:1,completed:false,step:1,niche:'',niche_confirmed:false,audience:'',reference_channels:[],reference_notes:'',voice_direction:'',voice_config:null,script_style:'',editing_style:'',caption_style:'bounce',default_duration:60,review_narration:true,review_captions:true});
-const listeners={},sent=[],saved=[];
+const listeners={},sent=[],saved=[],notifications=[];
 const memories={a:{creation_profile:empty(),voices:[]},b:{creation_profile:empty(),voices:[]}};
-const target={isConnected:true,innerHTML:'',querySelector:()=>null};
+const target={isConnected:true,innerHTML:'',querySelector:()=>null,contains:element=>element===sampleAudio};
+const sampleAudio={matches:selector=>selector==='[data-profile-sample] audio'};
 let hold=null;
 const context=vm.createContext({window:{},esc:escape,document:{addEventListener:(event,fn)=>listeners[event]=fn},
+ toast:(message,kind)=>notifications.push({message,kind}),
  send:async(url,body,method)=>{sent.push({url,body,method});if(hold)return new Promise((resolve,reject)=>Object.assign(hold,{resolve,reject}));
   if(url.endsWith('/suggest-voice'))return {direction:'Suggested voice',heard_audio:false};
   const cid=url.split('/').pop();memories[cid]={...memories[cid],creation_profile:{...body.profile,version:1,completed:body.complete}};return memories[cid];}});
@@ -33,10 +35,14 @@ const input=(key,value,type='text')=>listeners.input({target:{dataset:{profileFi
  assert.equal(sent.at(-1).body.profile.voice_config,null);
  const sampleRequests=sent.length;await click('sample');assert.equal(sent.length,sampleRequests);
  hold.reject(Error('O serviço de narração respondeu HTTP 429.'));hold=null;await settle();
- assert.match(sampleArea(),/role="alert"[^>]*>[^<]*HTTP 429/);
+ assert.equal(notifications.length,1);assert.equal(notifications[0].kind,'bad');assert.match(notifications[0].message,/HTTP 429/);
+ assert.doesNotMatch(target.innerHTML,/HTTP 429/);
  hold={};await click('sample');hold.resolve({url:'/api/creation/voice-sample/abc',voice:'Puck'});hold=null;await settle();
  assert.match(sampleArea(),/Amostra pronta/);assert.match(sampleArea(),/Puck/);
  assert.match(sampleArea(),/<audio [^>]*controls[^>]*src="\/api\/creation\/voice-sample\/abc"/);
+ listeners.error({target:sampleAudio});
+ assert.equal(notifications.length,2);assert.equal(notifications[1].kind,'bad');assert.match(notifications[1].message,/carregar o áudio/);
+ assert.doesNotMatch(sampleArea(),/<audio|carregar o áudio/);
  await click('next');assert.match(target.innerHTML,/padrões dos próximos vídeos/);
  input('script_style','Question, explanation, conclusion');input('editing_style','Short footage and graphics');
  hold={};const priorSaved=saved.length;await click('complete');assert.match(target.innerHTML,/fieldset disabled/);
