@@ -360,7 +360,9 @@ def channel_evidence(url):
         entries = [v for v in data.get('entries') or [] if v]
         return {'status': 'available' if entries else 'empty', 'title': data.get('title') or '',
                 'description': data.get('description') or '', 'url': url,
-                'videos': [{'title': v.get('title') or '', 'description': v.get('description') or ''} for v in entries[:20]]}
+                'videos': [{'title': v.get('title') or '', 'description': v.get('description') or '',
+                            'url': 'https://www.youtube.com/watch?v='+v['id'] if re.fullmatch(r'[\w-]{11}', str(v.get('id', ''))) else ''}
+                           for v in entries[:20]]}
     return read_source(url)
 
 

@@ -12,6 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from studio import server, config, auth, ctx, creation, creation_store as store
 
 
+def channel_profile():
+    return {'step': 3, 'niche': 'Science', 'niche_confirmed': True, 'audience': 'Curious viewers',
+            'reference_channels': ['https://www.youtube.com/@example'], 'reference_notes': 'Clear explanations',
+            'voice_direction': 'Clear and natural.', 'script_style': 'Question and explanation.',
+            'editing_style': 'Readable graphics and footage.'}
+
+
 class CreationAPI(unittest.TestCase):
     def test_narration_form_uses_existing_settings_without_changing_subscription(self):
         import subprocess
@@ -25,6 +32,12 @@ class CreationAPI(unittest.TestCase):
             c = client.post('/api/creators', json={'name': 'Local creation'}, headers=headers)
             self.assertEqual(c.status_code, 200, c.text)
             cid = c.json()['id']
+            blocked=client.post('/api/creation/projects',json={'creator':cid,'theme':'Too early'},headers=headers)
+            self.assertEqual(blocked.status_code,400,blocked.text)
+            enqueue.assert_not_called()
+            self.assertFalse(client.get('/api/creation/memory/'+cid).json()['creation_profile']['completed'])
+            saved=client.put('/api/creation/profile/'+cid,json={'profile':channel_profile(),'complete':True},headers=headers)
+            self.assertEqual(saved.status_code,200,saved.text)
             r = client.post('/api/creation/projects', json={'creator': cid, 'theme': 'A topic'}, headers=headers)
             self.assertEqual(r.status_code, 200, r.text)
             pid = r.json()['id']
@@ -60,6 +73,8 @@ class CreationAPI(unittest.TestCase):
             self.assertEqual(signup.status_code, 200, signup.text)
             # Creation belongs to the authenticated account regardless of a forged user field.
             cid = owner.post('/api/creators', json={'name': 'Private channel'}, headers=headers).json()['id']
+            saved=owner.put('/api/creation/profile/'+cid,json={'profile':channel_profile(),'complete':True},headers=headers)
+            self.assertEqual(saved.status_code,200,saved.text)
             result = owner.post('/api/creation/projects', json={'creator': cid, 'theme': 'Private subject', 'user': 'another-user'}, headers=headers)
             self.assertEqual(result.status_code, 200, result.text)
             pid = result.json()['id']
@@ -68,6 +83,7 @@ class CreationAPI(unittest.TestCase):
                 stranger.post('/api/auth/signup', json={'email': 'creation-stranger@example.com', 'password': 'testing-pass-123', 'name': 'Stranger'}, headers=headers)
                 self.assertEqual(stranger.get(f'/api/creation/projects/{cid}/{pid}').status_code, 404)
                 self.assertEqual(stranger.get('/api/creation/memory/' + cid).status_code, 404)
+                self.assertEqual(stranger.put('/api/creation/profile/'+cid,json={'profile':channel_profile(),'complete':True},headers=headers).status_code,404)
 
 
 if __name__ == '__main__':

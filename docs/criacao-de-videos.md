@@ -114,6 +114,21 @@ Páginas extensas são identificadas como consulta parcial, com cobertura regist
 
 ## Produção e revisão
 
+### Primeiro acesso e configurações do canal
+
+Ao abrir Criar vídeo em um canal sem perfil concluído, a interface apresenta Configurações de criação.
+O cadastro tem três partes: canal/público, referências/voz e edição/padrões. Rascunhos são salvos e podem ser retomados.
+O usuário confirma o nicho e informa público, canais ou vídeos de referência, o que gosta neles,
+direção de voz e preferências de roteiro/edição. Duração, estilo de legenda e revisões são padrões editáveis por vídeo.
+O endpoint de novos projetos também exige o perfil completo; projetos existentes continuam com suas configurações.
+
+A sugestão de voz usa uma amostra real da primeira referência quando o serviço de revisão está configurado e o áudio é acessível.
+Se a análise de áudio não puder ser concluída, a sugestão usa a descrição do usuário e texto público, com essa limitação explícita.
+O usuário decide adotar a sugestão, pode ouvir uma amostra sintética e salvar uma voz favorita ou a voz do serviço no perfil.
+As receitas são salvas sem chaves. O JSON avançado é opcional e permite uma configuração específica por vídeo.
+As sugestões consultam `perfil do canal - primeiro acesso.txt` e as regras gerais em cada chamada.
+Os padrões do perfil entram na memória copiada para o novo projeto e seguem para a pesquisa e os documentos das etapas.
+
 A pesquisa inclui buscas visuais no YouTube para obter trechos de outros criadores, sem limitar-se ao canal do usuário.
 Os candidatos visuais são independentes das fontes factuais: um vídeo sem transcrição pode entrar no catálogo,
 mas não conta como referência consultada. As consultas são reaproveitadas nas retomadas e renovadas ao aprofundar a pesquisa.

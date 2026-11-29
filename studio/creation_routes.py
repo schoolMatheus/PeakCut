@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 
 from . import ai, config, ctx, creation
 from . import creation_store as store
+from . import creation_profile as profile
 
 
 def install(app, quota, throttle):
@@ -79,10 +80,34 @@ def install(app, quota, throttle):
     def projects(creator: str = ''):
         return guarded(store.list_projects, creator or None)
 
+    @router.put('/profile/{cid}')
+    def profile_save(cid: str, body: dict = Body(...)):
+        mutate()
+        return guarded(profile.save, cid, body.get('profile'), complete=body.get('complete', False))
+
+    @router.post('/profile/{cid}/suggest-niche')
+    def profile_niche(cid: str):
+        mutate()
+        return guarded(profile.suggest_niche, cid)
+
+    @router.post('/profile/{cid}/suggest-voice')
+    def profile_voice(cid: str, body: dict = Body(...)):
+        mutate()
+        return guarded(profile.suggest_voice, cid, body.get('profile'))
+
+    @router.post('/profile/{cid}/sample')
+    def profile_sample(cid: str, body: dict = Body(...)):
+        mutate()
+        ident = uuid.uuid4().hex
+        output = config.user_dir(ctx.uid()) / 'creation-samples' / (ident + '.mp3')
+        guarded(profile.sample, cid, body.get('profile'), output)
+        return {'url': '/api/creation/voice-sample/' + ident, 'synthetic': True}
+
     @router.post('/projects')
     def project_new(body: dict = Body(...)):
         mutate()
         cid = str(body.get('creator') or '')
+        guarded(profile.require_complete, cid)
         project = guarded(store.create, cid, body)
         # Niche confirmation is never inferred from the user's theme.
         guarded(creation.enqueue, cid, project['id'], niche=not project['memory'].get('confirmed'))

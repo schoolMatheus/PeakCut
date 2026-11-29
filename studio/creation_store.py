@@ -95,19 +95,25 @@ def create(cid, body):
     theme = str(body.get('theme') or '').strip()
     if not theme or len(theme) > 2000:
         raise ValueError('Informe um tema com até 2.000 caracteres.')
-    duration = number(body.get('duration', 60), 5, 3600, 'Duração')
+    preferences = memory_snapshot(cid)
+    profile = preferences.get('creation_profile') or {}
+    defaults = profile if profile.get('completed') else {}
+    duration = number(body.get('duration', defaults.get('default_duration', 60)), 5, 3600, 'Duração')
     refs = body.get('references') or []
     if isinstance(refs, str):
         refs = [v.strip() for v in refs.splitlines() if v.strip()]
     if not isinstance(refs, list) or len(refs) > 80 or any(not isinstance(v, str) or len(v) > 2000 for v in refs):
         raise ValueError('Informe até 80 referências, uma por linha.')
-    preferences = memory_snapshot(cid)
-    style = body.get('caption_style', creators.get(cid).get('style', 'bounce'))
+    style = body.get('caption_style', defaults.get('caption_style', creators.get(cid).get('style', 'bounce')))
     if style not in STYLES:
         raise ValueError('Escolha um estilo de legenda disponível no PeakCut.')
     for flag in ('review_narration', 'review_captions'):
         if flag in body and type(body[flag]) is not bool:
             raise ValueError('A opção de revisão deve ser sim ou não.')
+    voice = clean_recipe(body['voice_config']) if body.get('voice_config') is not None else None
+    if voice is None and defaults:
+        from .creation_profile import voice_recipe
+        voice = voice_recipe(defaults, settings()['voice'])
     project = {'id': 'v' + uuid.uuid4().hex[:20], 'creator': cid, 'user': ctx.uid(),
                'theme': theme, 'duration': duration, 'references': refs, 'aspect': '9:16',
                'platform': str(body.get('platform') or 'YouTube Shorts')[:100],
@@ -115,9 +121,9 @@ def create(cid, body):
                'created': time.time(), 'stage': 1, 'status': 'ready' if preferences.get('confirmed') else 'waiting_niche',
                'message': '', 'documents': {}, 'history': [], 'feedback': [], 'artifacts': {},
                'metrics': [], 'revision': 0, 'approved_revision': None, 'allow_fewer': False,
-               'voice_config': clean_recipe(body['voice_config']) if body.get('voice_config') is not None else None,
-               'caption_style': style, 'review_narration': body.get('review_narration', True),
-               'review_captions': body.get('review_captions', True)}
+               'voice_config': voice,
+               'caption_style': style, 'review_narration': body.get('review_narration', defaults.get('review_narration', True)),
+               'review_captions': body.get('review_captions', defaults.get('review_captions', True))}
     folder(project).mkdir(parents=True, exist_ok=False)
     return save(project)
 
@@ -221,12 +227,15 @@ def read_documents(project, names):
 
 
 def memory(cid):
-    return read(channel_dir(cid) / 'memory.json', {'niche': '', 'confirmed': False, 'preferences': [], 'voices': [], 'history': []})
+    from .creation_profile import defaults
+    value = read(channel_dir(cid) / 'memory.json', {'niche': '', 'confirmed': False, 'preferences': [], 'voices': [], 'history': []})
+    value.setdefault('creation_profile', defaults(value.get('niche', ''), bool(value.get('confirmed'))))
+    return value
 
 
 def memory_snapshot(cid):
     value = memory(cid)
-    return {k: copy.deepcopy(value.get(k)) for k in ('niche', 'confirmed', 'preferences', 'voices')}
+    return {k: copy.deepcopy(value.get(k)) for k in ('niche', 'confirmed', 'preferences', 'voices', 'creation_profile')}
 
 
 def save_memory(cid, body):
@@ -237,6 +246,9 @@ def save_memory(cid, body):
         if 'niche' in body:
             value['niche'] = str(body['niche']).strip()[:300]
             value['confirmed'] = bool(body.get('confirmed', False)) and bool(value['niche'])
+            if value['creation_profile'].get('completed'):
+                value['creation_profile'].update(niche=value['niche'], niche_confirmed=value['confirmed'])
+                if not value['confirmed']: value['creation_profile']['completed'] = False
         for key in ('preferences', 'voices'):
             if key in body:
                 items = body[key]

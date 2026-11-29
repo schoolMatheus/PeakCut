@@ -57,6 +57,7 @@ def main() -> int:
                 ("creation recorded progress", ["tests/test_creation_progress.py"]),
                 ("creation search services and separate credentials", ["tests/test_creation_search_providers.py"]),
                 ("creation YouTube footage discovery and source intervals", ["tests/test_creation_youtube_footage.py"]),
+                ("creation first access and channel voice profiles", ["tests/test_creation_profile.py"]),
                 ("creation narration and caption review gates", ["tests/test_creation_review_gates.py"]),
                 ("creation complete voice recipes", ["tests/test_creation_voice_recipes.py"]),
                 ("creation native caption previews", ["tests/test_creation_caption_previews.py"]),

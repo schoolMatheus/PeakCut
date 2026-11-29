@@ -2,8 +2,8 @@
 window.PeakCutCreation = (() => {
   const C = {cid:"", pid:"", project:null, projects:[], memory:null, settings:null, voiceDrafts:{},
     projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:"", drafts:{}, loadEpoch:0, section:"new",
-    newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",reviewNarration:true,reviewCaptions:true,reviewDrafts:{},captionReviewKey:"",captionReviewStyle:""};
-  const sections={new:"Novo vídeo",projects:"Projetos",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
+    newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",reviewNarration:true,reviewCaptions:true,newTouched:{},setupOpenedFor:'',reviewDrafts:{},captionReviewKey:"",captionReviewStyle:""};
+  const sections={new:"Novo vídeo",projects:"Projetos",setup:"Configurações de criação",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
   const voiceFields=['provider','model','voice','speed','direction','stability','similarity_boost','style','use_speaker_boost','request_config'];
   const captionStyles=['bounce','hype','clean'];
   const creationStages=['Pesquisa','Roteiro','Narração','Montagem e revisão','Exportação'];
@@ -42,8 +42,8 @@ window.PeakCutCreation = (() => {
       let index=-1;try{const recipe=parseRecipe(C.newVoiceJSON,true);if(recipe)index=(C.memory.voices||[]).findIndex(v=>sameRecipe(favoriteRecipe(v),recipe));}catch{}
       C.newFavorite=index>=0?String(index):'';
     }
-    if(target)target.innerHTML=`<label class="f">Voz favorita<select id="creation-new-favorite">${favoriteOptions(C.newFavorite)}</select></label>
-      <details><summary>Configuração da voz em JSON</summary><p class="help">Cole a configuração de interpretação e os parâmetros do serviço, sem chaves API. Vazio usa o serviço já configurado.</p><label class="f">JSON da voz<textarea id="creation-new-voice-json" data-creation-draft="newVoiceJSON" rows="7" spellcheck="false">${esc(C.newVoiceJSON)}</textarea></label></details>`;
+    if(target)target.innerHTML=`<label class="f">Voz favorita<select id="creation-new-favorite">${favoriteOptions(C.newFavorite,C.memory?.creation_profile?.completed?'Usar o perfil de voz do canal':'Usar a configuração atual')}</select></label>
+      <details><summary>Configuração avançada da voz em JSON (opcional)</summary><p class="help">Preencha somente para ajustar os parâmetros deste vídeo, sem chaves API. Vazio usa o perfil do canal, uma voz favorita selecionada ou o serviço configurado.</p><label class="f">JSON da voz (opcional)<textarea id="creation-new-voice-json" data-creation-draft="newVoiceJSON" rows="7" spellcheck="false">${esc(C.newVoiceJSON)}</textarea></label></details>`;
     const captions=document.querySelector('#creation-new-captions');if(captions)captions.innerHTML=captionChoices(C.captionStyle,'new');
   }
 
@@ -53,13 +53,12 @@ window.PeakCutCreation = (() => {
     C.loadEpoch++;
     if(!S.creators.some(c=>c.id===cid)){panel.innerHTML='<p class="help">Abra um canal existente para criar vídeos.</p>';return;}
     if(C.cid!==cid){
-      if(C.cid)C.drafts[C.cid]={pid:C.pid,theme:C.theme,duration:C.duration,references:C.references,brief:C.brief,feedback:C.feedback,section:C.section,newVoiceJSON:C.newVoiceJSON,newFavorite:C.newFavorite,captionStyle:C.captionStyle,reviewNarration:C.reviewNarration,reviewCaptions:C.reviewCaptions};
+      if(C.cid)C.drafts[C.cid]={pid:C.pid,theme:C.theme,duration:C.duration,references:C.references,brief:C.brief,feedback:C.feedback,section:C.section,newVoiceJSON:C.newVoiceJSON,newFavorite:C.newFavorite,captionStyle:C.captionStyle,reviewNarration:C.reviewNarration,reviewCaptions:C.reviewCaptions,newTouched:C.newTouched};
       const style=S.creators.find(c=>c.id===cid)?.style;
-      Object.assign(C,{cid,pid:"",project:null,projects:[],memory:null,theme:"",duration:60,references:"",brief:"",feedback:"",section:"new",newVoiceJSON:'',newFavorite:'',captionStyle:captionStyles.includes(style)?style:'bounce',reviewNarration:true,reviewCaptions:true},C.drafts[cid]||{});
+      Object.assign(C,{cid,pid:"",project:null,projects:[],memory:null,theme:"",duration:60,references:"",brief:"",feedback:"",section:"new",newVoiceJSON:'',newFavorite:'',captionStyle:captionStyles.includes(style)?style:'bounce',reviewNarration:true,reviewCaptions:true,newTouched:{}},C.drafts[cid]||{});
     }
     panel.innerHTML = `<div class="creation-workspace">
       <nav class="creation-submenu" aria-label="Opções de criação do vídeo">${Object.entries(sections).map(([key,label])=>button('section',label,`data-section="${key}" aria-controls="creation-pane-${key}" aria-pressed="false"`)).join('')}</nav>
-      <p class="help">Do tema ao vídeo editado, com pesquisa, narração e revisão. Formato vertical 9:16.</p>
       <div id="creation-progress" class="creation-progress" aria-live="polite"></div>
       <section id="creation-pane-new" class="creation-pane" aria-label="Novo vídeo">
       <form id="creation-new" class="creation-form">
@@ -74,6 +73,7 @@ window.PeakCutCreation = (() => {
       <button class="btn primary" type="submit">Criar vídeo</button></form>
       </section>
       <section id="creation-pane-projects" class="creation-pane" aria-label="Projetos" hidden><h2>Seus projetos</h2><div id="creation-list"></div><div id="creation-project"></div></section>
+      <section id="creation-pane-setup" class="creation-pane" aria-label="Configurações de criação" hidden><div id="creation-profile"></div></section>
       <section id="creation-pane-memory" class="creation-pane" aria-label="Memória do canal" hidden><h2>Memória do canal</h2><div id="creation-memory"></div></section>
       <section id="creation-pane-services" class="creation-pane" aria-label="Pesquisa, voz e revisão" hidden><h2>Pesquisa, voz e revisão</h2>
       <p class="help">A pesquisa e o roteiro usam a IA já selecionada no PeakCut, por assinatura ou chave API. <a href="/app/settings/ai" data-act="go" data-v="settings" data-tab="ai">Abrir configurações de IA</a>.</p>
@@ -86,6 +86,7 @@ window.PeakCutCreation = (() => {
 
   function setSection(section) {
     if(!sections[section])return;
+    if(section==='new'&&C.memory?.creation_profile?.completed===false)section='setup';
     C.section=section;
     for(const key of Object.keys(sections)){
       const pane=document.querySelector('#creation-pane-'+key), nav=document.querySelector(`[data-create="section"][data-section="${key}"]`);
@@ -97,6 +98,7 @@ window.PeakCutCreation = (() => {
 
   function drawProgress() {
     const target=document.querySelector('#creation-progress');if(!target)return;
+    target.hidden=C.section==='setup';
     const p=C.section==='new'?null:C.project;
     const fallback=p?(p.status==='done'?100:['waiting_feedback','waiting_clarification'].includes(p.status)?80:Math.max(0,Math.min(80,((p.stage||1)-1)*20))):0;
     const percent=Math.max(0,Math.min(100,Math.round(Number(p?.progress?.percent??fallback)||0)));
@@ -120,7 +122,8 @@ window.PeakCutCreation = (() => {
     const [projects, settings, memory, project] = await Promise.all([api("/api/creation/projects"),api("/api/creation/settings"),api("/api/creation/memory/"+encodeURIComponent(cid)),pid?api(base()):null]);
     if(epoch!==C.loadEpoch||cid!==C.cid||!document.querySelector("#creation-panel"))return;
     C.projects = projects.filter(p=>p.creator===cid); C.settings = settings; C.memory=memory;
-    drawMemory(); drawServices(); drawList(); drawCreationChoices();
+    drawMemory(); drawServices(); drawList(); applyProfileDefaults(); drawCreationChoices(); drawProfile();
+    if(C.setupOpenedFor!==cid){C.setupOpenedFor=cid;if(C.memory?.creation_profile?.completed===false)setSection('setup');}
     if (pid) { C.project=project; drawProject(); }
     else document.querySelector("#creation-project").innerHTML = `<p class="help">Escolha um projeto para revisar ou informe um novo tema acima.</p>`;
     drawProgress();
@@ -130,6 +133,23 @@ window.PeakCutCreation = (() => {
     const target=document.querySelector("#creation-list"); if(!target)return;
     const stamp=JSON.stringify(C.projects); if(stamp===C.listStamp)return; C.listStamp=stamp;
     target.innerHTML=C.projects.length ? `<ul class="creation-projects">${C.projects.map(p=>`<li><button type="button" data-create="select" data-cid="${esc(p.creator)}" data-pid="${esc(p.id)}"><b>${esc(p.theme)}</b><span>${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5</span></button></li>`).join("")}</ul>` : `<p class="help">Seus vídeos em produção aparecerão aqui.</p>`;
+  }
+
+  function applyProfileDefaults(){
+    const profile=C.memory?.creation_profile;if(!profile?.completed)return;
+    for(const [key,value] of Object.entries({duration:profile.default_duration,captionStyle:profile.caption_style,reviewNarration:profile.review_narration,reviewCaptions:profile.review_captions})){
+      if(value!==undefined&&!C.newTouched[key])C[key]=value;
+    }
+    const duration=document.querySelector('#creation-duration');if(duration)duration.value=C.duration;
+    for(const [id,key] of [['creation-review-narration','reviewNarration'],['creation-review-captions','reviewCaptions']]){const field=document.querySelector('#'+id);if(field)field.checked=C[key];}
+  }
+
+  function drawProfile(){
+    const target=document.querySelector('#creation-profile');if(!target)return;
+    if(!window.PeakCutCreationProfile){target.innerHTML='<p class="help">Atualize a página para carregar as configurações de criação.</p>';return;}
+    window.PeakCutCreationProfile.mount(target,{cid:C.cid,memory:C.memory,settings:C.settings,onSection:setSection,onSaved:(memory,cid)=>{
+      if(C.cid!==cid)return;C.memory=memory;applyProfileDefaults();drawCreationChoices();drawMemory();
+    }});
   }
 
   function drawMemory() {
@@ -320,7 +340,7 @@ window.PeakCutCreation = (() => {
       if(!captionStyles.includes(element.dataset.style))throw Error('Estilo de legenda inválido.');
       const review=element.dataset.scope==='review';
       if(review){C.captionReviewStyle=element.dataset.style;const target=document.querySelector('#creation-review-caption-options');if(target)target.innerHTML=captionChoices(C.captionReviewStyle,'review');updateCaptionApproval();}
-      else {C.captionStyle=element.dataset.style;const target=document.querySelector('#creation-new-captions');if(target)target.innerHTML=captionChoices(C.captionStyle,'new');}
+      else {C.captionStyle=element.dataset.style;C.newTouched.captionStyle=true;const target=document.querySelector('#creation-new-captions');if(target)target.innerHTML=captionChoices(C.captionStyle,'new');}
       return;
     }
     if(action==='approve-narration'){
@@ -363,7 +383,7 @@ window.PeakCutCreation = (() => {
   }
 
   document.addEventListener("click",async event=>{const element=event.target.closest("[data-create]");if(!element)return;event.preventDefault();element.disabled=true;try{await act(element.dataset.create,element);}catch(error){toast(error.message,"bad");}finally{element.disabled=false;}});
-  document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key)C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}});
+  document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key){C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;C.newTouched[key]=true;}if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}});
   document.addEventListener("change",async event=>{
     if(event.target.id==='creation-search-provider'){
       const provider=event.target.value, names={serpapi:'SerpAPI',tavily:'Tavily',scrapedo:'Scrape.do'};
@@ -376,7 +396,7 @@ window.PeakCutCreation = (() => {
     }
     const target=event.target;
     if(["narration-api-provider","creation-voice-provider"].includes(target.id))return changeVoiceProvider(target);
-    if(['creation-review-narration','creation-review-captions'].includes(target.id)){C[target.id==='creation-review-narration'?'reviewNarration':'reviewCaptions']=target.checked;return;}
+    if(['creation-review-narration','creation-review-captions'].includes(target.id)){const key=target.id==='creation-review-narration'?'reviewNarration':'reviewCaptions';C[key]=target.checked;C.newTouched[key]=true;return;}
     if(['creation-new-favorite','creation-review-favorite'].includes(target.id)){
       const review=target.id==='creation-review-favorite';
       const favorite=target.value===''?null:C.memory?.voices?.[Number(target.value)];
@@ -392,7 +412,7 @@ window.PeakCutCreation = (() => {
     try {
       if(event.target.id==="creation-narration-settings"){await saveNarrationSettings();await mountNarrationSettings(document.querySelector("#narration-settings"));toast("Configuração de narração salva.","ok");}
       else if(event.target.id==="creation-settings"){await saveServices();drawServices();toast("Serviços salvos.","ok");}
-      else {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");const voice_config=parseRecipe(document.querySelector('#creation-new-voice-json')?.value??C.newVoiceJSON,true);const p=await send("/api/creation/projects",{creator:cid,theme:C.theme,duration:Number(C.duration),references:C.references,brief:C.brief,voice_config,caption_style:C.captionStyle,review_narration:C.reviewNarration,review_captions:C.reviewCaptions});if(C.cid!==cid){C.drafts[cid]={...(C.drafts[cid]||{}),pid:p.id,section:'projects'};return;}C.pid=p.id;setSection('projects');await load();}
+      else {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");if(C.memory?.creation_profile?.completed===false){setSection('setup');throw Error('Conclua as Configurações de criação deste canal antes de produzir um vídeo.');}const voice_config=parseRecipe(document.querySelector('#creation-new-voice-json')?.value??C.newVoiceJSON,true);const p=await send("/api/creation/projects",{creator:cid,theme:C.theme,duration:Number(C.duration),references:C.references,brief:C.brief,voice_config,caption_style:C.captionStyle,review_narration:C.reviewNarration,review_captions:C.reviewCaptions});if(C.cid!==cid){C.drafts[cid]={...(C.drafts[cid]||{}),pid:p.id,section:'projects'};return;}C.pid=p.id;setSection('projects');await load();}
     }catch(error){toast(error.message,"bad");}finally{button.disabled=false;}
   });
 
