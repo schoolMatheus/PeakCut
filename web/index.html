@@ -3035,13 +3035,20 @@ function aiHints() {
   $("#ai_modelhint").textContent = claudePlan ? i18n.t("Choose the Claude model in the AI subscription tab.")
     : subscription
     ? i18n.t("Use default to let Codex choose, or Find models for choices from Codex's local cache. A second model after a comma is a fallback.")
+    : pv.id === "opencode"
+    ? i18n.t("Write the model as provider/model, for example anthropic/claude-sonnet-4. Press Find models to see the ones your OpenCode server offers. Add a second one after a comma to fall back on.")
     : i18n.t("A fast, inexpensive model is the right choice. Add a second one after a comma to fall back on.");
   if (subscription && !$("#ai_model").value.trim()) $("#ai_model").value = "default";
   $("#ai_key").placeholder = same && k.has_key ? i18n.t("Saved{0}. Paste a new key to replace it", k.key_hint ? i18n.t(", ends in ") + k.key_hint : "") : pv.needs_key ? i18n.t("Paste your key") : i18n.t("Not needed");
-  $("#ai_keyhint").innerHTML = pv.key_url ? `${pv.needs_key ? i18n.t("Get a key at") : i18n.t("Set it up at")} <a href="${esc(pv.key_url)}" target="_blank" rel="noopener">${esc(pv.key_url.replace("https://", ""))}</a>${i18n.html(". The key stays on this server and is never shown again.")}` : i18n.t("The key stays on this server and is never shown again.");
+  $("#ai_keyhint").innerHTML = pv.id === "opencode"
+    ? i18n.html("Leave this empty if your OpenCode server has no password. Otherwise paste the password set with OPENCODE_PASSWORD. It stays on this server and is never shown again.")
+    : pv.key_url ? `${pv.needs_key ? i18n.t("Get a key at") : i18n.t("Set it up at")} <a href="${esc(pv.key_url)}" target="_blank" rel="noopener">${esc(pv.key_url.replace("https://", ""))}</a>${i18n.html(". The key stays on this server and is never shown again.")}` : i18n.t("The key stays on this server and is never shown again.");
   $("#ai_model").placeholder = pv.example ? i18n.t("For example ") + pv.example : i18n.t("The model id, exactly as the service names it");
   $("#ai_base").placeholder = pv.address || "http://127.0.0.1:1234/v1";
-  $("#ai_basewrap").hidden = subscription || (pv.id !== "custom" && !(same && k.base_url));
+  $("#ai_basewrap").hidden = subscription || (pv.id !== "custom" && pv.id !== "opencode" && !(same && k.base_url));
+  $("#ai_basehint").innerHTML = pv.id === "opencode"
+    ? i18n.html("The address of your OpenCode server, for example http://127.0.0.1:4096. Start it with opencode serve.")
+    : i18n.html("Where the service answers. Only needed for a custom service.");
 }
 let subscriptionTimer = null, subscriptionVersion = 0, subscriptionUsing = false;
 function stopSubscriptionPoll() {
@@ -3278,7 +3285,7 @@ async function drawSettings() {
             <label class="f">${i18n.html("AI service")}<select id="ai_provider">${k.providers.map(x => `<option value="${esc(x.id)}" ${x.id === provider ? "selected" : ""}>${esc(i18n.t(x.label))}</option>`).join("")}</select></label>
             <p class="help" id="ai_codexhelp" hidden></p>
             <label class="f" id="ai_keywrap">${i18n.html("Key")}<input id="ai_key" type="password" autocomplete="off" spellcheck="false"><span class="hint" id="ai_keyhint"></span></label>
-            <label class="f" id="ai_basewrap">${i18n.html("Address")}<input id="ai_base" value="${esc(same ? k.base_url || "" : "")}" spellcheck="false"><span class="hint">${i18n.html("Where the service answers. Only needed for a custom service.")}</span></label>
+            <label class="f" id="ai_basewrap">${i18n.html("Address")}<input id="ai_base" value="${esc(same ? k.base_url || "" : "")}" spellcheck="false"><span class="hint" id="ai_basehint">${i18n.html("Where the service answers. Only needed for a custom service.")}</span></label>
             <label class="f">${i18n.html("Model")}<span class="with"><input id="ai_model" list="ai_models" value="${esc(same ? k.models.join(", ") : "")}" spellcheck="false"><button class="btn" type="button" data-act="aimodels">${i18n.html("Find models")}</button></span>
               <datalist id="ai_models"></datalist><span class="hint" id="ai_modelhint">${i18n.html("A fast, inexpensive model is the right choice. Add a second one after a comma to fall back on.")}</span></label>
           </div>

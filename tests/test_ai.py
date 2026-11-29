@@ -1,5 +1,6 @@
 """The AI layer, with the network replaced: every kind of service is asked correctly and its answer is read
 correctly. Nothing leaves this machine and no key is needed."""
+import base64
 import json
 import os
 import sys
@@ -95,6 +96,45 @@ out, _s, _w = ai.call("model-a", "hello", brain.SCHEMA)
 check("ollama: no key header is sent", "Authorization" not in seen[0][2] and out == [CLIP])
 use("gemini")
 check("gemini without a key is not ready", not ai.ready())
+os.environ["PEAKCUT_AI_KEY"] = "test-key-123456"
+config._kept.clear()
+
+# ---- OpenCode: PeakCut speaks OpenCode's own API, not the OpenAI chat format
+use("opencode", "http://127.0.0.1:4096")
+os.environ["PEAKCUT_AI_KEY"] = "server-password"
+config._kept.clear()
+check("opencode: no key of its own, but a server password may be set", ai.ready() and ai.label().startswith("OpenCode"))
+
+def opencode_post(url, json=None, headers=None, timeout=None, **_k):  # noqa: A002
+    seen.append((url, json, headers or {}))
+    return Reply(200, {"data": {"text": "```json\n" + json_text({"items": [CLIP]}) + "\n```"}})
+
+ai.httpx.post = opencode_post
+out, sent, wrote = ai.call("anthropic/claude-sonnet-4", "hello", brain.SCHEMA)
+want_auth = "Basic " + base64.b64encode(b"opencode:server-password").decode("ascii")
+check("opencode: model split into provider/id, basic auth, its own endpoint",
+      seen[0][0] == "http://127.0.0.1:4096/api/experimental/generate/text"
+      and seen[0][1]["model"] == {"providerID": "anthropic", "id": "claude-sonnet-4"}
+      and seen[0][2].get("Authorization") == want_auth, str(seen[:1]))
+check("opencode: answer unwrapped from a code fence", out == [CLIP] and (sent, wrote) == (0, 0), str((out, sent, wrote)))
+check("opencode: pictures are skipped without an error", ai.see("look", b"x") == ("", 0, 0))
+
+def opencode_get(url, **k):
+    seen.append((url, {}, k.get("headers") or {}))
+    return Reply(200, {"data": [
+        {"id": "anthropic/claude-sonnet-4", "providerID": "anthropic", "modelID": "claude-sonnet-4", "type": "chat"},
+        {"id": "openai/gpt-4o", "providerID": "openai", "modelID": "gpt-4o", "type": "chat"},
+        {"id": "x/image", "providerID": "x", "modelID": "image", "type": "image"}]})
+
+original_get = ai.httpx.get
+ai.httpx.get = opencode_get
+found = ai.list_models("opencode", "http://127.0.0.1:4096")
+check("opencode: Find models lists provider/model for chat models only",
+      found == ["anthropic/claude-sonnet-4", "openai/gpt-4o"], str(found))
+check("opencode: Find models sends the same basic auth", seen[-1][2].get("Authorization") == want_auth, str(seen[-1]))
+ai.httpx.get = original_get
+ai.httpx.post = fake_post
+use("gemini")
 os.environ["PEAKCUT_AI_KEY"] = "test-key-123456"
 config._kept.clear()
 
