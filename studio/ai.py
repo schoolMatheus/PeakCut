@@ -4,7 +4,7 @@
     PEAKCUT_AI_PROVIDER   gemini | openai | codex | claude_sub | xai | groq | openrouter | anthropic | ollama | opencode | custom
     PEAKCUT_AI_MODELS     one or more model ids, comma separated, tried in this order
     PEAKCUT_AI_KEY        your key (or PEAKCUT_AI_KEY_FILE, a file holding it)
-    PEAKCUT_AI_BASE_URL   only for "custom" (any service that speaks the OpenAI chat format), or to override
+    PEAKCUT_AI_BASE_URL   only for "custom" and "opencode" (OpenAI chat format), or to override
 
 Every service is asked for the same thing: JSON that follows a small schema. Gemini takes the schema directly.
 The others are told the schema in the prompt and asked for a JSON object, which works with any chat model.
@@ -30,13 +30,13 @@ PROVIDERS = {
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "openai", "https://openrouter.ai/keys", "google/gemini-2.5-flash"),
     "anthropic": ("Claude", "https://api.anthropic.com/v1", "anthropic", "https://console.anthropic.com", ""),
     "ollama": ("Ollama (on this machine)", "http://127.0.0.1:11434/v1", "openai", "https://ollama.com", "llama3.1"),
-    "opencode": ("OpenCode (local API)", "http://127.0.0.1:4096", "opencode", "", "provider/model"),
+    "opencode": ("OpenCode", "https://opencode.ai/inference/openai/v1", "openai", "https://opencode.ai/console", ""),
     "custom": ("Custom (OpenAI-compatible)", "", "openai", "", ""),
     "codex": ("Codex (ChatGPT subscription)", "", "codex", "", "default"),
     "claude_sub": ("Claude (Claude subscription)", "", "claude_sub", "", "default"),
 }
 ALIASES = {"google": "gemini", "grok": "xai", "claude": "anthropic", "local": "ollama"}
-NO_KEY = {"ollama", "opencode", "custom", "codex", "claude_sub"}
+NO_KEY = {"ollama", "custom", "codex", "claude_sub"}
 SUBSCRIPTIONS = {"codex", "claude_sub"}       # signed in through the service's own program: no key, no address
 EFFORT_SETTING = {"codex": "PEAKCUT_CODEX_REASONING_EFFORT", "claude_sub": "PEAKCUT_CLAUDE_REASONING_EFFORT"}
 
@@ -176,16 +176,6 @@ def list_models(provider_id=None, address=None, with_key=None) -> list:
         return codex.list_models()
     if p == "claude_sub":
         return ["default", *(m["id"] for m in claude_cli.catalog())]
-    if p == "opencode":
-        base = str(address or "").strip().rstrip("/") or (c["base_url"] if c["provider"] == p else "") or PROVIDERS[p][1]
-        r = httpx.get(f"{base}/api/model", headers=_opencode_headers(), timeout=20)
-        if r.status_code != 200:
-            raise AIError(f"HTTP {r.status_code} {r.text[:200].replace(key() or chr(0), '<key>')}")
-        data = r.json()
-        found = [f"{m['providerID']}/{m['modelID']}" for m in data.get("data", [])
-                 if isinstance(m, dict) and m.get("providerID") and m.get("modelID")
-                 and m.get("type", "chat") == "chat"]
-        return sorted(set(found))[:400]
     k = str(with_key or "").strip() or (c["key"] if c["provider"] == p else "")
     base = str(address or "").strip().rstrip("/") or (c["base_url"] if c["provider"] == p else "") or PROVIDERS[p][1]
     if not base:
@@ -275,8 +265,8 @@ def explain(e) -> str:
     m = re.match(r"HTTP (\d{3})\b", text)
     status = m.group(1) if m else ""
     if status in ("401", "403") or "api key" in low or "api_key" in low or "unauthorized" in low or "permission" in low:
-        if provider() == "opencode":
-            return "OpenCode refused the password. Paste the server password under Settings, AI."
+        if provider() == "opencode" and status == "403":
+            return "OpenCode's free models only work inside OpenCode. Pick a paid model under Settings, AI, or use a Go plan."
         return f"{label()} refused the key. Paste a working key under Settings, AI."
     if "no longer available" in low or "deprecated" in low or "retired" in low or "discontinued" in low:
         return f"{label()} has retired \"{name}\" (or it isn't available to new keys). Open Settings, AI, press Find models and pick a newer model."
@@ -288,8 +278,6 @@ def explain(e) -> str:
     if "429" in text or "quota" in low or "rate limit" in low or "exhausted" in low:
         return f"{label()} says the key has hit its limit or has no credit left. Check the account with {label()}, or try again later."
     if "connect" in low or "timed out" in low or "timeout" in low or "getaddrinfo" in low or "refused" in low or "nodename" in low or "servname" in low or "nameresolutionerror" in low or "name resolution" in low:
-        if provider() == "opencode":
-            return "PeakCut couldn't reach OpenCode. Start it with 'opencode serve' and check the address under Settings, AI."
         return f"PeakCut couldn't reach {label()}. Check the internet connection" + (" and that Ollama is running." if provider() == "ollama" else ".")
     return ""
 
@@ -414,7 +402,7 @@ def call(model: str, prompt: str, schema: dict, timeout: float | None = None, *,
         text, sent, wrote = claude_cli.run(model, _wrapped(prompt, schema), timeout=timeout, reasoning_effort=current()["reasoning_effort"])
         return _parse(text), sent, wrote
     extra = {"prompt_factory": prompt_factory} if prompt_factory else {}
-    return {"gemini": _gemini, "openai": _openai, "anthropic": _anthropic, "opencode": _opencode}[how](model, prompt, schema, timeout, **extra)
+    return {"gemini": _gemini, "openai": _openai, "anthropic": _anthropic}[how](model, prompt, schema, timeout, **extra)
 
 
 def see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, int, int]:
@@ -431,7 +419,7 @@ def see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, i
     if provider() == "claude_sub":
         return claude_cli.run(model, prompt, image=image, timeout=timeout, reasoning_effort=current()["reasoning_effort"])
     if provider() == "opencode":
-        return "", 0, 0       # this API answers text only; PeakCut simply goes without the picture
+        return "", 0, 0       # the models behind this gateway vary; go without the picture rather than guess
     b64 = base64.b64encode(image).decode()
     how = PROVIDERS[provider()][2]
     if how == "gemini":
@@ -846,34 +834,6 @@ def _from_events(text: str) -> dict:
     if not message["content"] and calls:
         message["content"] = "".join(calls.values())
     return {"choices": [{"message": message}], "usage": usage}
-
-
-def _opencode_headers() -> dict:
-    """OpenCode's server uses HTTP Basic auth, with 'opencode' as the user and the saved key as the password."""
-    k = key()
-    if not k:
-        return {}
-    token = base64.b64encode(f"opencode:{k}".encode("utf-8")).decode("ascii")
-    return {"Authorization": f"Basic {token}"}
-
-
-def _opencode(model, prompt, schema, timeout=None, *, prompt_factory=None):
-    """Ask one model through OpenCode's own API. The model is named 'providerID/modelID', the way its model
-    list names it. This endpoint is stateless, so it needs no session and leaves nothing behind on the server."""
-    provider_id, sep, model_id = str(model).partition("/")
-    if not sep or not provider_id or not model_id:
-        raise AIError(f"OpenCode needs the model written as provider/model, for example anthropic/claude-sonnet-4. Got \"{model}\".")
-    body = {"prompt": _wrapped(prompt_factory() if prompt_factory else prompt, schema),
-            "model": {"providerID": provider_id, "id": model_id}}
-    r = httpx.post(f"{base_url()}/api/experimental/generate/text", json=body,
-                   headers=_opencode_headers(), timeout=timeout or 180)
-    if r.status_code != 200:
-        _fail(r, model)
-    try:
-        text = r.json()["data"]["text"]
-    except (ValueError, KeyError, TypeError):
-        raise AIError("OpenCode did not answer with text.") from None
-    return _parse(text), 0, 0     # this endpoint doesn't report how many tokens were used
 
 
 def _openai(model, prompt, schema, timeout=None, *, prompt_factory=None):

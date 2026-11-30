@@ -1,6 +1,5 @@
 """The AI layer, with the network replaced: every kind of service is asked correctly and its answer is read
 correctly. Nothing leaves this machine and no key is needed."""
-import base64
 import json
 import os
 import sys
@@ -99,39 +98,28 @@ check("gemini without a key is not ready", not ai.ready())
 os.environ["PEAKCUT_AI_KEY"] = "test-key-123456"
 config._kept.clear()
 
-# ---- OpenCode: PeakCut speaks OpenCode's own API, not the OpenAI chat format
-use("opencode", "http://127.0.0.1:4096")
-os.environ["PEAKCUT_AI_KEY"] = "server-password"
+# ---- OpenCode: the Console key is used at the hosted OpenAI-compatible gateway
+GATEWAY = "https://opencode.ai/inference/openai/v1"
+use("opencode", GATEWAY)
+os.environ["PEAKCUT_AI_KEY"] = "oc_sk_test"
 config._kept.clear()
-check("opencode: no key of its own, but a server password may be set", ai.ready() and ai.label().startswith("OpenCode"))
+check("opencode: needs its Console key, not a local server", ai.ready() and ai.label() == "OpenCode")
 
-def opencode_post(url, json=None, headers=None, timeout=None, **_k):  # noqa: A002
-    seen.append((url, json, headers or {}))
-    return Reply(200, {"data": {"text": "```json\n" + json_text({"items": [CLIP]}) + "\n```"}})
-
-ai.httpx.post = opencode_post
-out, sent, wrote = ai.call("anthropic/claude-sonnet-4", "hello", brain.SCHEMA)
-want_auth = "Basic " + base64.b64encode(b"opencode:server-password").decode("ascii")
-check("opencode: model split into provider/id, basic auth, its own endpoint",
-      seen[0][0] == "http://127.0.0.1:4096/api/experimental/generate/text"
-      and seen[0][1]["model"] == {"providerID": "anthropic", "id": "claude-sonnet-4"}
-      and seen[0][2].get("Authorization") == want_auth, str(seen[:1]))
-check("opencode: answer unwrapped from a code fence", out == [CLIP] and (sent, wrote) == (0, 0), str((out, sent, wrote)))
+out, sent, wrote = ai.call("claude-sonnet-5-5", "hello", brain.SCHEMA)
+check("opencode: chat completions at the gateway with a bearer key",
+      seen[0][0] == GATEWAY + "/chat/completions" and seen[0][2].get("Authorization") == "Bearer oc_sk_test", str(seen[:1]))
+check("opencode: answer and tokens read like any OpenAI service", out == [CLIP] and (sent, wrote) == (90, 20), str((out, sent, wrote)))
 check("opencode: pictures are skipped without an error", ai.see("look", b"x") == ("", 0, 0))
 
 def opencode_get(url, **k):
     seen.append((url, {}, k.get("headers") or {}))
-    return Reply(200, {"data": [
-        {"id": "anthropic/claude-sonnet-4", "providerID": "anthropic", "modelID": "claude-sonnet-4", "type": "chat"},
-        {"id": "openai/gpt-4o", "providerID": "openai", "modelID": "gpt-4o", "type": "chat"},
-        {"id": "x/image", "providerID": "x", "modelID": "image", "type": "image"}]})
+    return Reply(200, {"object": "list", "data": [{"id": "claude-sonnet-5-5"}, {"id": "glm-5.3"}]})
 
 original_get = ai.httpx.get
 ai.httpx.get = opencode_get
-found = ai.list_models("opencode", "http://127.0.0.1:4096")
-check("opencode: Find models lists provider/model for chat models only",
-      found == ["anthropic/claude-sonnet-4", "openai/gpt-4o"], str(found))
-check("opencode: Find models sends the same basic auth", seen[-1][2].get("Authorization") == want_auth, str(seen[-1]))
+found = ai.list_models("opencode", GATEWAY)
+check("opencode: Find models reads the gateway's model list", found == ["claude-sonnet-5-5", "glm-5.3"], str(found))
+check("opencode: Find models sends the same bearer key", seen[-1][2].get("Authorization") == "Bearer oc_sk_test", str(seen[-1]))
 ai.httpx.get = original_get
 ai.httpx.post = fake_post
 use("gemini")
@@ -209,6 +197,10 @@ check("a 400 about the request itself is not called an unknown model",
 check("a 404 that is not about a model is not called an unknown model",
       "doesn't know" not in explained('HTTP 404 {"error": {"message": "Method not allowed for this path"}}'))
 check("quota is still quota", "limit" in explained('HTTP 429 {"error": {"status": "RESOURCE_EXHAUSTED"}}'))
+ai.save("opencode", "claude-sonnet-5-5", "", "oc_sk_test")
+check("opencode: a 403 is explained as the free-model limit, not a bad key",
+      "paid model" in explained("HTTP 403 free models are not available to API keys"))
+ai.save("gemini", "gemma-3-27b-it", "", "test-key-123456")
 ai.httpx.get, ai.httpx.post = real_get, real_post_fn
 
 print("ALL PASSED" if not fails else f"{len(fails)} failed")

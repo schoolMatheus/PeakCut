@@ -3036,18 +3036,16 @@ function aiHints() {
     : subscription
     ? i18n.t("Use default to let Codex choose, or Find models for choices from Codex's local cache. A second model after a comma is a fallback.")
     : pv.id === "opencode"
-    ? i18n.t("Write the model as provider/model, for example anthropic/claude-sonnet-4. Press Find models to see the ones your OpenCode server offers. Add a second one after a comma to fall back on.")
+    ? i18n.t("Press Find models to see the models your OpenCode account can use. Pick a paid one: free models only work inside OpenCode. Add a second model after a comma to fall back on.")
     : i18n.t("A fast, inexpensive model is the right choice. Add a second one after a comma to fall back on.");
   if (subscription && !$("#ai_model").value.trim()) $("#ai_model").value = "default";
   $("#ai_key").placeholder = same && k.has_key ? i18n.t("Saved{0}. Paste a new key to replace it", k.key_hint ? i18n.t(", ends in ") + k.key_hint : "") : pv.needs_key ? i18n.t("Paste your key") : i18n.t("Not needed");
-  $("#ai_keyhint").innerHTML = pv.id === "opencode"
-    ? i18n.html("Leave this empty if your OpenCode server has no password. Otherwise paste the password set with OPENCODE_PASSWORD. It stays on this server and is never shown again.")
-    : pv.key_url ? `${pv.needs_key ? i18n.t("Get a key at") : i18n.t("Set it up at")} <a href="${esc(pv.key_url)}" target="_blank" rel="noopener">${esc(pv.key_url.replace("https://", ""))}</a>${i18n.html(". The key stays on this server and is never shown again.")}` : i18n.t("The key stays on this server and is never shown again.");
+  $("#ai_keyhint").innerHTML = pv.key_url ? `${pv.needs_key ? i18n.t("Get a key at") : i18n.t("Set it up at")} <a href="${esc(pv.key_url)}" target="_blank" rel="noopener">${esc(pv.key_url.replace("https://", ""))}</a>${i18n.html(". The key stays on this server and is never shown again.")}` : i18n.t("The key stays on this server and is never shown again.");
   $("#ai_model").placeholder = pv.example ? i18n.t("For example ") + pv.example : i18n.t("The model id, exactly as the service names it");
   $("#ai_base").placeholder = pv.address || "http://127.0.0.1:1234/v1";
   $("#ai_basewrap").hidden = subscription || (pv.id !== "custom" && pv.id !== "opencode" && !(same && k.base_url));
   $("#ai_basehint").innerHTML = pv.id === "opencode"
-    ? i18n.html("The address of your OpenCode server, for example http://127.0.0.1:4096. Start it with opencode serve.")
+    ? i18n.html("The OpenCode inference address. The default is for pay-as-you-go. If you use Go, change it to https://opencode.ai/inference/go/openai/v1.")
     : i18n.html("Where the service answers. Only needed for a custom service.");
 }
 let subscriptionTimer = null, subscriptionVersion = 0, subscriptionUsing = false;
