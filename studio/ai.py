@@ -166,6 +166,14 @@ def save(provider_id: str, model_ids, address: str = "", new_key=None, reasoning
     return public()
 
 
+def _model_price(row: dict) -> float:
+    """The listed price per million input tokens, or 0 when the service doesn't say."""
+    try:
+        return float(row.get("cost", {}).get("text", {}).get("input", {}).get("price") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+
+
 def list_models(provider_id=None, address=None, with_key=None) -> list:
     """The model ids a service offers, so the settings page can show a list to pick from."""
     c = current()
@@ -200,7 +208,13 @@ def list_models(provider_id=None, address=None, with_key=None) -> list:
             if mid and low_id != "aqa" and not any(t in low_id for t in ("-tts", "-image", "imagen-", "veo-", "lyria-", "embedding")):
                 found.append(mid)
     else:
-        found = [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict)]
+        rows = [m for m in data.get("data", []) if isinstance(m, dict)]
+        if p == "opencode":
+            # The free models in this list only answer inside OpenCode. From another app they return
+            # "FreeUsageLimitError", so don't offer them. Go models are marked and do work here.
+            rows = [m for m in rows if m.get("type", "chat") == "chat" and
+                    (m.get("go") or _model_price(m) > 0)]
+        found = [m.get("id", "") for m in rows]
     return sorted({m for m in found if m})[:400]
 
 
@@ -264,9 +278,10 @@ def explain(e) -> str:
     name = (models() or ["?"])[0]
     m = re.match(r"HTTP (\d{3})\b", text)
     status = m.group(1) if m else ""
+    if provider() == "opencode" and ("freeusagelimiterror" in low or "free models work in opencode" in low
+                                     or (status == "403" and "free" in low)):
+        return "OpenCode's free models only work inside OpenCode. Pick a paid model under Settings, AI, or use a Go plan."
     if status in ("401", "403") or "api key" in low or "api_key" in low or "unauthorized" in low or "permission" in low:
-        if provider() == "opencode" and status == "403":
-            return "OpenCode's free models only work inside OpenCode. Pick a paid model under Settings, AI, or use a Go plan."
         return f"{label()} refused the key. Paste a working key under Settings, AI."
     if "no longer available" in low or "deprecated" in low or "retired" in low or "discontinued" in low:
         return f"{label()} has retired \"{name}\" (or it isn't available to new keys). Open Settings, AI, press Find models and pick a newer model."

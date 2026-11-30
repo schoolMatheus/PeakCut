@@ -113,12 +113,17 @@ check("opencode: pictures are skipped without an error", ai.see("look", b"x") ==
 
 def opencode_get(url, **k):
     seen.append((url, {}, k.get("headers") or {}))
-    return Reply(200, {"object": "list", "data": [{"id": "claude-sonnet-5-5"}, {"id": "glm-5.3"}]})
+    return Reply(200, {"object": "list", "data": [
+        {"id": "big-pickle", "type": "chat", "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}}},
+        {"id": "claude-sonnet-5-5", "type": "chat", "cost": {"text": {"input": {"price": 10}, "output": {"price": 50}}}},
+        {"id": "glm-5.3", "type": "chat", "go": True, "cost": {"text": {"input": {"price": 1.4}, "output": {"price": 4.4}}}},
+        {"id": "jev-1.13", "type": "decision", "cost": {"text": {"input": {"price": 0.042}}}}]})
 
 original_get = ai.httpx.get
 ai.httpx.get = opencode_get
 found = ai.list_models("opencode", GATEWAY)
-check("opencode: Find models reads the gateway's model list", found == ["claude-sonnet-5-5", "glm-5.3"], str(found))
+check("opencode: Find models hides free and non-chat models, keeps paid and Go ones",
+      found == ["claude-sonnet-5-5", "glm-5.3"], str(found))
 check("opencode: Find models sends the same bearer key", seen[-1][2].get("Authorization") == "Bearer oc_sk_test", str(seen[-1]))
 ai.httpx.get = original_get
 ai.httpx.post = fake_post
@@ -200,6 +205,8 @@ check("quota is still quota", "limit" in explained('HTTP 429 {"error": {"status"
 ai.save("opencode", "claude-sonnet-5-5", "", "oc_sk_test")
 check("opencode: a 403 is explained as the free-model limit, not a bad key",
       "paid model" in explained("HTTP 403 free models are not available to API keys"))
+check("opencode: a free-model 429 is explained, not blamed on the key's credit",
+      "paid model" in explained('HTTP 429 {"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached. Free models work in OpenCode"}}'))
 ai.save("gemini", "gemma-3-27b-it", "", "test-key-123456")
 ai.httpx.get, ai.httpx.post = real_get, real_post_fn
 
