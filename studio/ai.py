@@ -1,7 +1,7 @@
 """Talking to the AI service. Use your own key, your Codex subscription or your Claude subscription, and choose the service and model in the dashboard
 (Settings, AI) or in .env. What is saved from the dashboard is kept in ai.json in the data folder and wins.
 
-    PEAKCUT_AI_PROVIDER   gemini | openai | codex | claude_sub | xai | groq | openrouter | anthropic | ollama | opencode | custom
+    PEAKCUT_AI_PROVIDER   gemini | openai | codex | claude_sub | xai | groq | openrouter | nvidia | vercel | anthropic | ollama | opencode | custom
     PEAKCUT_AI_MODELS     one or more model ids, comma separated, tried in this order
     PEAKCUT_AI_KEY        your key (or PEAKCUT_AI_KEY_FILE, a file holding it)
     PEAKCUT_AI_BASE_URL   only for "custom" and "opencode" (OpenAI chat format), or to override
@@ -28,6 +28,8 @@ PROVIDERS = {
     "xai": ("Grok", "https://api.x.ai/v1", "openai", "https://console.x.ai", "grok-4"),
     "groq": ("Groq", "https://api.groq.com/openai/v1", "openai", "https://console.groq.com/keys", "llama-3.3-70b-versatile"),
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "openai", "https://openrouter.ai/keys", "google/gemini-2.5-flash"),
+    "nvidia": ("NVIDIA", "https://integrate.api.nvidia.com/v1", "openai", "https://build.nvidia.com/settings", "nvidia/llama-3.1-70b-instruct"),
+    "vercel": ("Vercel AI Gateway", "https://ai-gateway.vercel.sh/v1", "openai", "https://vercel.com/ai-gateway", "openai/gpt-4o-mini"),
     "anthropic": ("Claude", "https://api.anthropic.com/v1", "anthropic", "https://console.anthropic.com", ""),
     "ollama": ("Ollama (on this machine)", "http://127.0.0.1:11434/v1", "openai", "https://ollama.com", "llama3.1"),
     "opencode": ("OpenCode", "https://opencode.ai/inference/openai/v1", "openai", "https://opencode.ai/console", ""),
@@ -35,7 +37,8 @@ PROVIDERS = {
     "codex": ("Codex (ChatGPT subscription)", "", "codex", "", "default"),
     "claude_sub": ("Claude (Claude subscription)", "", "claude_sub", "", "default"),
 }
-ALIASES = {"google": "gemini", "grok": "xai", "claude": "anthropic", "local": "ollama"}
+ALIASES = {"google": "gemini", "grok": "xai", "claude": "anthropic", "local": "ollama",
+           "nvidia-nim": "nvidia", "vercel-ai-gateway": "vercel", "vercel-gateway": "vercel"}
 NO_KEY = {"ollama", "custom", "codex", "claude_sub"}
 SUBSCRIPTIONS = {"codex", "claude_sub"}       # signed in through the service's own program: no key, no address
 EFFORT_SETTING = {"codex": "PEAKCUT_CODEX_REASONING_EFFORT", "claude_sub": "PEAKCUT_CLAUDE_REASONING_EFFORT"}
