@@ -12,7 +12,28 @@ window.PeakCutCreation = (() => {
   const button = (action, text, extra="", primary=false) => `<button type="button" class="btn ${primary ? "primary" : ""}" data-create="${action}" ${extra}>${esc(text)}</button>`;
   const projectBusy = p => ['queued','running','cancelling'].includes(p.status);
   const deleteButton = p => `<button type="button" class="btn sm danger creation-delete" data-create="delete-project" data-cid="${esc(p.creator)}" data-pid="${esc(p.id)}" ${projectBusy(p)?'disabled title="Interrompa a produção antes de excluir"':''} aria-label="Excluir projeto ${esc(p.theme)}">Excluir projeto</button>`;
-  const labels = {waiting_niche:"Confirmação do nicho", ready:"Pronto para continuar", queued:"Na fila", running:"Em produção", waiting_references:"Revisão automática da pesquisa", waiting_narration:"Revisão da narração", waiting_captions:"Revisão das legendas",waiting_feedback:"Revisão do piloto", waiting_clarification:"Esclarecimento necessário", pending:"Aguardando ajuste ou configuração", error:"Execução interrompida", cancelled:"Interrompido", cancelling:"Interrompendo", interrupted:"Pronto para retomar", done:"Concluído"};
+  const labels = {waiting_niche:"Confirmação do nicho", ready:"Pronto para continuar", queued:"Na fila", running:"Em produção", waiting_references:"Revisão automática da pesquisa", waiting_narration:"Revisão da narração", waiting_captions:"Revisão das legendas",waiting_feedback:"Revisão do piloto", waiting_clarification:"Esclarecimento necessário", pending:"Pausado · precisa de atenção", error:"Execução interrompida", cancelled:"Interrompido", cancelling:"Interrompendo", interrupted:"Pronto para retomar", done:"Concluído"};
+
+  function reviewSetupPause(p) {
+    return p.status==='pending'&&/Configure a chave e um modelo Gemini/.test(p.message||'');
+  }
+
+  function pauseNotice(p) {
+    if(p.status!=='pending')return '';
+    let reason=esc(p.message||'A etapa precisa de um ajuste para continuar.');
+    let solution='<p>Resolva o motivo indicado acima e clique em <b>Retomar etapa</b> para continuar a produção.</p>';
+    if(reviewSetupPause(p)){
+      const review=C.settings?.review||{},missing=[];
+      if(!review.has_key)missing.push('Chave Gemini para ouvir e revisar áudio e vídeo');
+      if(!review.model)missing.push('Modelo de revisão audiovisual');
+      reason='A revisão automática precisa ouvir a narração e analisar o áudio e o vídeo antes de avançar. Essa revisão usa uma chave Gemini e um modelo próprios, configurados separadamente da voz e da IA de texto.';
+      solution=missing.length?`<p>Falta configurar:</p><ul>${missing.map(name=>`<li>${esc(name)}</li>`).join('')}</ul>
+        <ol><li>Abra <b>Pesquisa, voz e revisão</b> pelo botão abaixo.</li><li>Preencha os campos indicados e clique em <b>Salvar serviços</b>.</li><li>Volte a este projeto e clique em <b>Retomar etapa</b>.</li></ol>
+        ${button('configure-review','Configurar revisão de áudio e vídeo','',true)}`:
+        '<p>A chave e o modelo de revisão estão preenchidos. Clique em <b>Retomar etapa</b> para executar a revisão e continuar a produção.</p>';
+    }
+    return `<section class="creation-pause" role="status" aria-label="Produção pausada"><h3>Por que está pausado</h3><p>${reason}</p><h3>Como resolver</h3>${solution}<p class="help">A produção só continua quando você retomar a etapa.</p></section>`;
+  }
 
   const recipeOnly=value=>Object.fromEntries(voiceFields.filter(k=>value?.[k]!==undefined).map(k=>[k,value[k]]));
   const favoriteRecipe=value=>recipeOnly(value?.voice_config||value);
@@ -247,7 +268,8 @@ window.PeakCutCreation = (() => {
       <details><summary>Contexto do modelo de texto</summary><label class="f">Limite em caracteres<input id="creation-context" type="number" min="20000" max="2000000" value="${s.max_context_chars}"></label><p class="help">Use um limite compatível com o modelo. Documentos não são cortados silenciosamente.</p></details>
       <button type="submit" class="btn primary">Salvar serviços</button>
       <div class="row">${button("sample","Ouvir amostra")}${button("save-favorite","Salvar voz favorita")}</div><div id="creation-sample"></div>
-      <p class="help">As chaves ficam no servidor, separadas dos prompts e documentos. Os serviços podem cobrar pelo uso. A IA de texto é escolhida nas configurações gerais do PeakCut.</p></form>`;
+      <p class="help">As chaves ficam no servidor, separadas dos prompts e documentos. Os serviços podem cobrar pelo uso. A IA de texto é escolhida nas configurações gerais do PeakCut.</p></form>
+      ${C.pid?`<p class="help">Depois de salvar, volte ao projeto e clique em <b>Retomar etapa</b>.</p>${button('select','Voltar ao projeto',`data-cid="${esc(C.cid)}" data-pid="${esc(C.pid)}"`)}`:''}`;
     if(C.section==='services')loadVoiceCatalog();
   }
 
@@ -357,7 +379,7 @@ window.PeakCutCreation = (() => {
     const target=document.querySelector("#creation-project"), p=C.project; if(!target||!p)return;
     drawProgress();
     const message=target.querySelector?.('.creation-message');if(message)message.textContent=p.message||'';
-    const stamp=JSON.stringify({...p,progress:undefined,render_progress:undefined,updated:undefined,message:undefined,metrics:undefined}); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
+    const stamp=JSON.stringify({...p,progress:undefined,render_progress:undefined,updated:undefined,message:p.status==='pending'?p.message:undefined,metrics:undefined,reviewSettings:p.status==='pending'?C.settings?.review:undefined}); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
     const active=["queued","running","cancelling"].includes(p.status);
     const docs=Object.entries(p.documents||{}).map(([name,item])=>{
       const previous=Array.from({length:Math.max(0,item.revision-1)},(_,i)=>i+1).map(r=>`<a href="${file(item.path.replace(/r\d+\.md$/,`r${String(r).padStart(4,"0")}.md`))}" target="_blank" rel="noopener">r${r}</a>`).join(" · ");
@@ -370,9 +392,9 @@ window.PeakCutCreation = (() => {
     else if(p.status==="waiting_references") actions=`<p>A pesquisa será revisada automaticamente ao retomar.</p><div class="row">${button("run","Retomar produção","",true)}</div>`;
     else if(p.status==='waiting_narration'||p.status==='waiting_captions')actions='';
     else if(active) actions=button("cancel","Interromper execução");
-    else if(p.status!=="done") actions=button("run","Retomar etapa","",true);
+    else if(p.status!=="done") actions=button("run","Retomar etapa",reviewSetupPause(p)&&(!C.settings?.review?.has_key||!C.settings?.review?.model)?'disabled title="Configure a chave Gemini e o modelo de revisão antes de retomar"':'',true);
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
-    target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p><p class="creation-message">${esc(p.message||"")}</p>
+    target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):`<p class="creation-message">${esc(p.message||"")}</p>`}
       ${narrationReview(p)}${captionReview(p)}
       ${video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(video)}"></video><p class="help">${p.artifacts?.final?"Exportação final · 1080×1920":"Piloto completo · 540×960"} · narração sintetizada por IA</p>`:""}
       <div class="creation-controls">${actions}</div>${feedback}
@@ -421,6 +443,11 @@ window.PeakCutCreation = (() => {
       toast('Projeto excluído permanentemente.','ok');return;
     }
     if(action==='back-projects'||(action==='section'&&element.dataset.section==='projects'))return showProjects();
+    if(action==='configure-review'){
+      drawServices();setSection('services');
+      const review=C.settings?.review||{},field=document.querySelector(!review.has_key?'#creation-review-key':'#creation-review-model');
+      field?.scrollIntoView({block:'center'});field?.focus({preventScroll:true});return;
+    }
     if(action==="section")return setSection(element.dataset.section);
     if(action==='caption-style'){
       if(!captionStyles.includes(element.dataset.style))throw Error('Estilo de legenda inválido.');
@@ -498,7 +525,7 @@ window.PeakCutCreation = (() => {
     event.preventDefault();const button=event.target.querySelector('button[type="submit"]');button.disabled=true;
     try {
       if(event.target.id==="creation-narration-settings"){await saveNarrationSettings();await mountNarrationSettings(document.querySelector("#narration-settings"));toast("Configuração de narração salva.","ok");}
-      else if(event.target.id==="creation-settings"){await saveServices();drawServices();toast("Serviços salvos.","ok");}
+      else if(event.target.id==="creation-settings"){await saveServices();drawServices();drawProject();toast("Serviços salvos.","ok");}
       else {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");if(C.memory?.creation_profile?.completed===false){setSection('setup');throw Error('Conclua as Configurações de criação deste canal antes de produzir um vídeo.');}const voice_config=parseRecipe(document.querySelector('#creation-new-voice-json')?.value??C.newVoiceJSON,true);const p=await send("/api/creation/projects",{creator:cid,theme:C.theme,duration:Number(C.duration),references:C.references,brief:C.brief,voice_config,caption_style:C.captionStyle,review_narration:C.reviewNarration,review_captions:C.reviewCaptions});if(C.cid!==cid){C.drafts[cid]={...(C.drafts[cid]||{}),pid:p.id,section:'projects'};return;}C.pid=p.id;setSection('projects');await load();}
     }catch(error){toast(error.message,"bad");}finally{button.disabled=false;}
   });
