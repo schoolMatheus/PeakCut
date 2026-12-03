@@ -109,6 +109,11 @@ def prepare(timeline, folder, style, check_cancel=None):
     if result.get('aspect') != '9:16' or not result.get('scenes'):
         raise ValueError('A prévia exige uma timeline vertical com cenas narradas.')
     result['caption_style'] = style
+    if result.get('caption_appearance') is not None:
+        result['caption_appearance'] = contract.CaptionAppearance.model_validate(result['caption_appearance']).model_dump(mode='json')
+    overrides = result.get('caption_overrides', {})
+    if not isinstance(overrides, dict):
+        raise ValueError('As correções de legenda precisam ser organizadas por cena.')
     lang = str(result.get('caption_language') or 'pt').lower().replace('pt-br', 'pt')
     from . import fetch_model
     if not fetch_model.known(lang):
@@ -116,6 +121,7 @@ def prepare(timeline, folder, style, check_cancel=None):
     master = renderer._local(root, result['narration_audio']) if result.get('narration_audio') else None
     from .creation_render import audio_duration
     master_words = recognized(root, master, audio_duration(master), lang, check_cancel) if master else None
+    cursor = 0.
     for scene in result['scenes']:
         if check_cancel:
             check_cancel()
@@ -125,7 +131,7 @@ def prepare(timeline, folder, style, check_cancel=None):
             raise ValueError('A cena narrada precisa ter uma duração válida.')
         audio_hash = _sha(source)
         if master_words is not None:
-            start = float(scene.get('timeline_start', 0))
+            start = float(scene.get('timeline_start', cursor))
             words = _words([{'w': w['w'], 's': max(0., w['s']-start), 'e': min(duration, w['e']-start)}
                             for w in master_words if start <= (w['s']+w['e'])/2 < start+duration], duration)
         else:
@@ -136,10 +142,28 @@ def prepare(timeline, folder, style, check_cancel=None):
         if matches:
             for word, written in zip(words, script_words):
                 word['w'] = written
+        source_hash = hashlib.sha256(json.dumps(words, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        override = overrides.get(scene.get('id'))
+        if override is not None:
+            if (not isinstance(override, dict) or override.get('audio_sha256') != audio_hash or
+                    override.get('source_words_sha256') != source_hash):
+                raise ValueError('A correção de legenda está desatualizada. Gere uma nova prévia antes de corrigir.')
+            replacement = override.get('words')
+            if not isinstance(replacement, list) or len(replacement) != len(words):
+                raise ValueError('A correção precisa manter todas as palavras e seus tempos.')
+            for original, edited in zip(words, replacement):
+                if (not isinstance(edited, dict) or set(edited) != {'w', 's', 'e'} or
+                        not isinstance(edited['w'], str) or not edited['w'].strip() or len(edited['w']) > 100 or
+                        any(isinstance(edited[t], bool) or not isinstance(edited[t], (int, float)) or
+                            edited[t] != original[t] for t in ('s', 'e'))):
+                    raise ValueError('A correção só pode mudar o texto das palavras, mantendo seus tempos.')
+            words = [{'w': w['w'].strip(), 's': w['s'], 'e': w['e']} for w in replacement]
         scene['caption_words'] = words
         scene['caption_alignment'] = {'method': 'speech-recognition', 'audio_sha256': audio_hash,
+            'source_words_sha256': source_hash,
             'language': lang, 'script_matches': matches,
             'warnings': [] if matches else ['O texto reconhecido difere da narração escrita. Confira as palavras na prévia antes de aprovar.']}
+        cursor += duration
     return result
 
 
@@ -150,24 +174,47 @@ def preview(timeline, folder, output, style, check_cancel=None):
     if output.suffix.lower() != '.mp4' or not output.is_relative_to(root) or not image.resolve().is_relative_to(root):
         raise ValueError('A prévia deve ser salva dentro do projeto.')
     prepared = prepare(timeline, root, style, check_cancel)
-    first = copy.deepcopy(prepared['scenes'][0])
+    selected, offset = prepared['scenes'][0], 0.
+    target = prepared.get('caption_preview_target')
+    if target is not None:
+        if not isinstance(target, dict) or set(target) != {'scene_id', 'word_index'}:
+            raise ValueError('Escolha uma palavra existente para a prévia da legenda.')
+        selected = next((s for s in prepared['scenes'] if s.get('id') == target['scene_id']), None)
+        index = target['word_index']
+        if selected is None or type(index) is not int or not 0 <= index < len(selected['caption_words']):
+            raise ValueError('A palavra escolhida para a prévia não pertence a esta narração.')
+        word = selected['caption_words'][index]
+        offset = max(0., min((word['s'] + word['e'])/2 - 3., float(selected['duration']) - 6.))
+    first = copy.deepcopy(selected)
+    master_start = float(selected.get('timeline_start', sum(float(s['duration']) for s in prepared['scenes'][:prepared['scenes'].index(selected)])))
     duration = min(6., float(first['duration']))
+    first['start'] = float(first.get('start', 0)) + offset
     first.update(duration=duration, timeline_start=0, transition='cut', transition_duration=0)
-    first['caption_words'] = _words([w for w in first['caption_words'] if w['s'] < duration], duration)
+    first['caption_words'] = _words([{'w': w['w'], 's': max(0., w['s']-offset), 'e': min(duration, w['e']-offset)}
+        for w in first['caption_words'] if w['s'] < offset+duration and w['e'] > offset], duration)
     # Narration audio is the only track in this short style review; no invented music cues.
     first['captions'] = [{'text': ' '.join(w['w'] for w in first['caption_words']), 'start': 0, 'end': duration}]
-    first['overlays'] = [o for o in first.get('overlays', []) if float(o.get('at', 0)) < duration]
+    first['overlays'] = [o for o in first.get('overlays', []) if float(o.get('at', 0)) < offset+duration and
+                         float(o.get('at', 0))+float(o.get('duration', duration)) > offset]
     for overlay in first['overlays']:
-        overlay['duration'] = min(float(overlay.get('duration', duration)), duration-float(overlay.get('at', 0)))
-    sample = {'aspect': '9:16', 'caption_style': style, 'scenes': [first], 'tracks': []}
+        at = float(overlay.get('at', 0)) - offset
+        overlay['duration'] = min(float(overlay.get('duration', duration))+min(0., at), duration-max(0., at))
+        overlay['at'] = max(0., at)
+    sample = {'aspect': '9:16', 'caption_style': style, 'caption_appearance': prepared.get('caption_appearance'),
+              'scenes': [first], 'tracks': []}
     if prepared.get('narration_audio'):
         sample['narration_audio'] = prepared['narration_audio']
     canonical = contract.validate(sample, root, check_cancel=check_cancel)
+    for track in canonical['tracks']:
+        if track.get('role') == 'narration':
+            for clip in track['clips']:
+                clip['sourceInSeconds'] = (master_start if prepared.get('narration_audio') else 0.) + offset
     rendered = renderer.render(canonical, root, output, height=960, check_cancel=check_cancel)
-    moment = min(duration-.04, max(.04, first['caption_words'][0]['s']+.12))
+    focus_word = selected['caption_words'][target['word_index']] if target is not None else selected['caption_words'][0]
+    moment = min(duration-.04, max(.04, focus_word['s']-offset+.12))
     renderer._ffmpeg(['-ss', str(moment), '-i', output, '-frames:v', '1', image], check_cancel)
     identity = hashlib.sha256((_sha(output)+_sha(image)+style).encode()).hexdigest()
     return {'video': output.relative_to(root).as_posix(), 'image': image.relative_to(root).as_posix(),
-            'style': style, 'sha256': identity,
+            'style': style, 'appearance': prepared.get('caption_appearance'), 'scene_id': first.get('id'), 'sha256': identity,
             'timeline_sha256': rendered['manifest']['timeline_sha256'],
             'warnings': [w for scene in prepared['scenes'] for w in scene['caption_alignment']['warnings']]}

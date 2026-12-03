@@ -99,9 +99,19 @@ export const timelineSchema = z
       fps: z.literal(30).default(30),
       durationInFrames: duration,
       captionStyle: z.enum(["segment_v1", "bounce", "hype", "clean"]).default("segment_v1"),
+      captionAppearance: z.strictObject({
+        ink: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+        accent: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+        outline: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+        size: z.number().finite().min(50).max(200),
+        y: z.number().finite().min(0.1).max(0.9),
+      }).nullable().optional(),
       safeAreaProfile: z
         .literal("shorts-default-v1")
         .default("shorts-default-v1"),
+    }).transform((format) => {
+      if (format.captionAppearance == null) delete format.captionAppearance;
+      return format;
     }),
     assets: z
       .array(

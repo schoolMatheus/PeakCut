@@ -274,7 +274,8 @@ def _caption_ass(canonical, work):
     if not words:
         raise ValueError('O estilo de legenda exige palavras alinhadas à narração.')
     content = captions.build_ass(words, 0, canonical['format']['durationInFrames']/30,
-                                 '', style, [], 0, 1920*.72)
+                                 '', style, [], 0, 1920*.72,
+                                 appearance=canonical['format'].get('captionAppearance'))
     (work / 'captions.ass').write_text(content, encoding='utf-8')
     fonts = work / 'caption-fonts'
     fonts.mkdir(exist_ok=True)

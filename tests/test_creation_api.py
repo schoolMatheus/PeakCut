@@ -20,6 +20,38 @@ def channel_profile():
 
 
 class CreationAPI(unittest.TestCase):
+    def test_caption_review_actions_save_appearance_and_queue_correction(self):
+        with patch.object(config,'ACCOUNTS',False),patch.object(creation,'enqueue'), \
+             patch.object(creation.jobs,'submit_user') as submit,TestClient(server.app,base_url='http://localhost') as client:
+            headers={'Origin':'http://localhost'}
+            cid=client.post('/api/creators',json={'name':'Caption review'},headers=headers).json()['id']
+            saved=client.put('/api/creation/profile/'+cid,json={'profile':channel_profile(),'complete':True},headers=headers)
+            self.assertEqual(saved.status_code,200,saved.text)
+            response=client.post('/api/creation/projects',json={'creator':cid,'theme':'Caption review'},headers=headers)
+            self.assertEqual(response.status_code,200,response.text)
+            pid=response.json()['id'];base=f'/api/creation/projects/{cid}/{pid}'
+            with ctx.as_user(auth.local_user().id):
+                p=store.get(cid,pid);p.update(integrated={'scenes':[]},status='waiting_captions',stage=4)
+                store.save(p)
+            appearance={'ink':'#ffffff','accent':'#ff0000','outline':'#000000','size':120,'y':.6}
+            bad=client.post(base+'/decision',json={'action':'preview_captions','style':'bounce','appearance':{**appearance,'y':2}},headers=headers)
+            self.assertEqual(bad.status_code,400,bad.text)
+            good=client.post(base+'/decision',json={'action':'preview_captions','style':'bounce','appearance':appearance},headers=headers)
+            self.assertEqual(good.status_code,200,good.text)
+            self.assertEqual(client.get(base).json()['caption_appearance'],appearance)
+            with ctx.as_user(auth.local_user().id):
+                p=store.get(cid,pid);p.update(status='waiting_captions',captions_preview={'sha256':'caption-hash'})
+                store.save(p)
+            with patch.object(creation.previews,'caption_correction_input',return_value='Mova a caixa preta.'):
+                queued=client.post(base+'/decision',json={'action':'correct_captions','style':'bounce','sha256':'caption-hash','text':'Mova a caixa preta.'},headers=headers)
+            self.assertEqual(queued.status_code,200,queued.text)
+            self.assertEqual(queued.json()['status'],'queued');submit.assert_called_once()
+            with ctx.as_user(auth.local_user().id):
+                p=store.get(cid,pid)
+                self.assertEqual(p['pending_operation']['kind'],'caption_correction')
+                self.assertEqual(p['pending_operation']['text'],'Mova a caixa preta.')
+                creation._active.pop(creation.key(p),None)
+
     def test_narration_form_uses_existing_settings_without_changing_subscription(self):
         import subprocess
         result=subprocess.run(['node','tests/test_creation_settings_ui.js'],cwd=Path(__file__).resolve().parent.parent,

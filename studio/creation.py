@@ -11,6 +11,7 @@ import uuid
 from . import ai, config, creators, ctx, jobs, media, usage
 from . import creation_prompts as instructions, creation_store as store
 from . import creation_previews as previews
+from .creation_policy import clean_text_layers
 from . import creation_web as web, creation_render as movie
 from . import creation_context as context_views, creation_research as evidence
 
@@ -231,15 +232,17 @@ def script(project):
                  'Cada cena exige referências existentes nas afirmações utilizáveis. '
                  'Seguir editing_capabilities: motion none, zoom_in, zoom_out, pan_left, pan_right, ken_burns_v1; '
                  'transition cut, fade, crossfade ou slide_left; fit cover ou contain. '
-                 'template_id title_pop_v1, lower_third_v1, cta_v1 ou comparison_v1. '
+                 'template_id somente title_pop_v1 para o título curto. '
                  'transition_duration em segundos (até 2); original_volume de 0 a 1, mudo por padrão. '
-                 'overlays opcionais: textos com template_id, at/duration em segundos relativos à cena e x/y normalizados. '
+                 'overlays deve ser uma lista vazia: não criar caixas de comentário, faixas pretas, '
+                 'legendas duplicadas ou textos explicativos sobre a imagem. Usar somente título curto e legenda principal. '
                  'Não solicitar comandos de shell. media_id deve existir no catálogo ou ser vazio com visual_query específico. '
                  'Preferir trechos relevantes de vídeos de outros criadores do catálogo, combinando imagens e gráficos quando úteis. '
                  'start é o início em segundos na fonte, não na timeline final; não alegar verificação de timecodes apenas sugeridos. '
                  'text é somente o título visual curto, com até 5 palavras; narration_plan contém a fala e sua intenção. '
                  'Tracks descrevem trilha/efeitos reais necessários: media_id disponível ou query para localizar, '
                  'kind music ou effect, at/duration em segundos, volume entre 0 e 1 e loop booleano.', SCRIPT)
+    result = clean_text_layers(result)
     scenes = result.get('scenes')
     if not isinstance(scenes, list) or not 1 <= len(scenes) <= 300:
         raise store.Pending('O roteiro não trouxe cenas válidas. Retome a etapa.')
@@ -456,6 +459,7 @@ def pilot(project, repair_attempt=0):
     creation_narration.ensure_aligned(project)
     announce(project, 'Selecionando mídias e montando o piloto completo em 9:16.')
     before_selection = copy.deepcopy(project['integrated'])
+    project['integrated'] = clean_text_layers(project['integrated'])
     timeline = copy.deepcopy(project['integrated'])
     for index, scene in enumerate(timeline['scenes']):
         chosen = choose_asset(project, scene)
@@ -598,7 +602,7 @@ def feedback(project, text, *, remember=False, operation_id=None):
 def invalidate(project, stage):
     if stage <= 3:
         project['voice_take'] = project.get('voice_take', 0) + 1
-        for field in ('narration_preview', 'narration_approval', 'narration_voice', 'single_narration'):
+        for field in ('narration_preview', 'narration_approval', 'narration_voice', 'single_narration', 'caption_overrides', 'caption_preview_target'):
             project.pop(field, None)
         project['artifacts'].pop('narration', None)
     if stage <= 4:
@@ -629,6 +633,8 @@ def approve(project, revision):
 
 
 def finalize(project):
+    if clean_text_layers(project['timeline']) != project['timeline']:
+        raise store.Pending('Este piloto contém uma caixa de texto extra. Refaça a montagem e aprove a versão sem essa camada antes de exportar.')
     if project.get('approved_revision') != project.get('revision'):
         raise store.Pending('É necessário aprovar a versão atual do piloto antes da exportação final.')
     if movie.identity(project['timeline'], store.folder(project)) != project.get('approved_identity'):
@@ -736,6 +742,16 @@ def _execute_request(cid, pid):
     operation = project.get('pending_operation') or {'kind': 'run'}
     try:
         check(project)
+        if operation['kind'] == 'caption_correction':
+            if operation.get('phase') != 'applied':
+                changed = previews.correct_captions(project, operation['text'], operation['sha256'], operation['style'], operation_id=operation['id'])
+                project['pending_operation'].update(phase='applied', changed=changed)
+                store.save(project)
+            if project['pending_operation'].get('changed') is False:
+                project.update(status='waiting_captions', message=project.get('caption_correction_message') or 'Confira a prévia e ajuste o pedido de correção.')
+                project.pop('pending_operation', None)
+                store.save(project)
+                return
         if operation['kind'] == 'feedback':
             if operation['revision'] != project['revision']:
                 raise store.Pending('O feedback pertence a outro piloto. Revise a versão atual antes de aplicar.')
@@ -797,6 +813,25 @@ def queue_feedback(project, text, *, remember=False):
         project.update(status='queued', message='Aguardando a revisão do feedback.')
         store.save(project)
 
+        jobs.submit_user(lambda: _execute_request(project['creator'], project['id']))
+    return store.public(project)
+
+
+def queue_caption_correction(project, text, sha256, style):
+    with store.LOCK:
+        if project['status'] != 'waiting_captions':
+            raise ValueError('Abra a prévia das legendas antes de pedir uma correção.')
+        if key(project) in _active:
+            raise ValueError('O projeto já está em execução.')
+        text = previews.caption_correction_input(project, text, sha256, style)
+        _check_slots()
+        if project.get('pending_operation'):
+            project['history'].append({'action': 'replace_pending_request', 'request': project['pending_operation']})
+        project['pending_operation'] = {'id': uuid.uuid4().hex, 'kind': 'caption_correction',
+            'text': text, 'sha256': sha256, 'style': style, 'phase': 'received'}
+        _active[key(project)] = threading.Event()
+        project.update(status='queued', message='Aguardando a correção da prévia das legendas e da composição.')
+        store.save(project)
         jobs.submit_user(lambda: _execute_request(project['creator'], project['id']))
     return store.public(project)
 

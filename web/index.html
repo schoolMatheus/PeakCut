@@ -253,6 +253,9 @@ label.ck input{accent-color:var(--brand);margin:0}
 .style-dlg .style-art{display:flex;align-items:center;gap:10px}
 .style-dlg .style-art img{width:54px;height:54px;border-radius:10px;object-fit:cover;border:1px solid var(--line-2)}
 .style-dlg .style-note{margin:0}
+.style-dlg .caption-style-sample{position:relative;width:180px;height:320px;margin:auto;overflow:hidden;border:1px solid var(--line-2);border-radius:var(--r);background:var(--muted)}
+.style-dlg .caption-style-sample span{position:absolute;left:5%;width:90%;text-align:center;line-height:1.25;font-weight:800;transform:translateY(-50%);paint-order:stroke fill}
+.style-dlg .caption-style-sample mark{background:transparent;color:inherit}
 .style-dlg .dlg-foot{flex-wrap:wrap}
 .cm-dlg{width:600px}
 .cm-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
@@ -986,7 +989,8 @@ dialog[open]{animation:fadein .16s ease}
 .creation-review-preview{border:1px solid var(--line);border-radius:var(--r);padding:20px;margin:20px 0}
 .creation-review-preview audio{display:block;width:min(100%,600px);margin:12px 0}
 .creation-caption-still{display:block;aspect-ratio:9/16;object-fit:contain;width:min(100%,270px);margin:16px 0}
-.creation-caption-options{max-width:700px}.creation-review-preview textarea{width:100%}
+.creation-caption-review-grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);grid-template-areas:"media corrections";gap:24px;align-items:start;margin-top:16px}.creation-caption-media{grid-area:media;min-width:0}.creation-caption-corrections{grid-area:corrections;display:grid;gap:16px;min-width:0}.creation-caption-media .creation-preview{margin-top:0}.creation-caption-corrections .help{margin:0}@media(max-width:800px){.creation-caption-review-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"corrections" "media"}}
+.creation-caption-options{max-width:700px}.creation-caption-custom-style{margin-top:16px}.creation-review-preview textarea{width:100%}
 .creation-pane pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){.creation-meter>span{transition:none}}
 .creation-main,.creation-side{min-width:0}.creation-form{display:grid;gap:16px;margin:20px 0}
@@ -1036,7 +1040,7 @@ dialog[open]{animation:fadein .16s ease}
 <script src="/assets/i18n.js?v=20261118-2"></script>
 <script src="/assets/gradient-ascii.js"></script>
 <script src="/assets/creation-profile.js?v=20261129-4"></script>
-<script src="/assets/creation.js?v=20261203-4"></script>
+<script src="/assets/creation.js?v=20261203-8"></script>
 <script>
 /* ============================================================ helpers */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1695,10 +1699,13 @@ const STYLE_BASE = {background:"#0f0f0f", ink:"#ffffff", accent:"#fd0000", detai
 function styleTarget(given) {
   return given || $("#o_creator")?.value || creatorId() || "";
 }
-async function openInteractionStyles(given) {
+async function openInteractionStyles(given, options = {}) {
   const cid = styleTarget(given), c = S.creators.find(x => x.id === cid);
   if (!c) return toast(i18n.t("Choose a creator first."), "bad");
-  const styles = c.interaction_styles || [], selected = c.interaction_style || "";
+  const captions = options.mode === "captions";
+  const preset = {bounce:{size:132,accent:"#fff000"},hype:{size:152,accent:"#ff3c3c"},clean:{size:100,accent:"#ffd76b"}}[options.preset] || {size:132,accent:"#fff000"};
+  const captionBase = {...STYLE_BASE,background:"#000000",ink:"#ffffff",...preset,y:.72};
+  const styles = c.interaction_styles || [], selected = captions ? (options.appearance ? "__new" : "") : c.interaction_style || "";
   const dlg = $("#formdlg");
   if (dlg.open) dlg.close();
   dlg.onclose = null; dlg.returnValue = "";
@@ -1710,40 +1717,48 @@ async function openInteractionStyles(given) {
     profile.pic ? `<img src="/api/creators/${encodeURIComponent(cid)}/avatar?p=${esc(platform)}&v=${Math.round(profile.at || 0)}" alt="${esc(i18n.t("Channel avatar"))}">` : ""
   ].join("");
   dlg.innerHTML = `<form class="dlg style-dlg" id="styleform">
-    <h2>${i18n.html("Interaction style")}</h2>
-    <p class="help style-note">${i18n.html("Custom styles change the colors of the audience motions and add the channel seal. Captions and the title keep their own colors. Only new clips change; clips already made stay as they are.")}</p>
+    <h2>${captions ? "Estilo das legendas" : i18n.html("Interaction style")}</h2>
+    <p class="help style-note">${captions ? "Ajuste as cores, o tamanho e a posição das legendas deste projeto. Você também pode partir de uma paleta salva do canal." : i18n.html("Custom styles change the colors of the audience motions and add the channel seal. Captions and the title keep their own colors. Only new clips change; clips already made stay as they are.")}</p>
     <label class="f">${i18n.html("Style")}<select id="style_pick">
-      <option value="">${i18n.html("YouTube (default)")}</option>
+      <option value=""${captions && !selected ? " selected" : ""}>${captions ? "Padrão do preset" : i18n.html("YouTube (default)")}</option>
       ${styles.map(s => `<option value="${esc(s.id)}"${s.id === selected ? " selected" : ""}>${esc(s.name)}</option>`).join("")}
-      <option value="__new"${!selected ? " selected" : ""}>${i18n.html("New style")}</option>
+      <option value="__new"${(captions ? selected === "__new" : !selected) ? " selected" : ""}>${captions ? "Personalizar neste projeto" : i18n.html("New style")}</option>
     </select></label>
-    <img class="style-preview" id="style_preview" alt="${esc(i18n.t("Preview"))}">
-    ${art ? `<div class="style-art">${art}</div>` : ""}
+    ${captions ? `<div class="caption-style-sample" aria-label="Amostra aproximada das legendas"><span id="style_sample_text">Uma palavra em <mark id="style_sample_accent">DESTAQUE</mark></span></div><p class="help style-note">Amostra estática aproximada. Gere a prévia para conferir a aparência e a animação no vídeo antes de aprovar.</p>` : `<img class="style-preview" id="style_preview" alt="${esc(i18n.t("Preview"))}">`}
+    ${!captions && art ? `<div class="style-art">${art}</div>` : ""}
     <p class="help style-note" id="style_why"></p>
-    <label class="f">${i18n.html("Style name")}<input id="style_name" maxlength="40" placeholder="${i18n.html("Give it a short name")}"></label>
+    ${!captions ? `<label class="f">${i18n.html("Style name")}<input id="style_name" maxlength="40" placeholder="${i18n.html("Give it a short name")}"></label>` : ""}
     <div class="style-colors">
-      ${[["background", "Background"], ["ink", "Text"], ["accent", "Highlight"], ["detail", "Detail"]].map(([k, label]) =>
+      ${(captions ? [["ink", "Texto"], ["accent", "Destaque"], ["background", "Contorno"]] : [["background", "Background"], ["ink", "Text"], ["accent", "Highlight"], ["detail", "Detail"]]).map(([k, label]) =>
         `<label>${i18n.html(label)}<input type="color" id="style_${k}" value="${STYLE_BASE[k]}"></label>`).join("")}
     </div>
-    <label class="sw"><input type="checkbox" id="style_seal" checked>${i18n.html("Channel seal")}<small>${i18n.html("The round avatar and the short channel name, placed in the free space beside the motion.")}</small></label>
+    ${captions ? `<div class="row"><label class="f">Tamanho da legenda<input id="style_size" type="number" min="50" max="200" step="1"></label><label class="f">Posição vertical (%)<input id="style_y" type="number" min="10" max="90" step="1"></label></div><p class="help style-note">10% fica perto do topo; 90% fica perto da base do vídeo.</p>` : `<label class="sw"><input type="checkbox" id="style_seal" checked>${i18n.html("Channel seal")}<small>${i18n.html("The round avatar and the short channel name, placed in the free space beside the motion.")}</small></label>
     <label class="f">${i18n.html("Short name on the seal")}<input id="style_sealname" maxlength="20"></label>
-    <p class="help style-note">${i18n.html("The channel cover is only a color reference. It never appears in the videos. You can also choose all the colors by hand, with no AI and no pictures.")}</p>
+    <p class="help style-note">${i18n.html("The channel cover is only a color reference. It never appears in the videos. You can also choose all the colors by hand, with no AI and no pictures.")}</p>`}
     <div class="row" style="gap:8px;flex-wrap:wrap">
-      ${hasArt ? `<button type="button" class="btn sm" id="style_ai"${S.status.ai?.ready ? "" : " disabled"}>${ic("bolt")}${i18n.html("Read the channel art with AI")}</button>` : ""}
-      <button type="button" class="btn sm" id="style_youtube">${i18n.html("Start from YouTube")}</button>
+      ${!captions && hasArt ? `<button type="button" class="btn sm" id="style_ai"${S.status.ai?.ready ? "" : " disabled"}>${ic("bolt")}${i18n.html("Read the channel art with AI")}</button>` : ""}
+      <button type="button" class="btn sm" id="style_youtube">${captions ? "Restaurar padrão do preset" : i18n.html("Start from YouTube")}</button>
     </div>
     <div class="dlg-foot">
-      <button type="button" class="btn danger" id="style_delete" hidden>${i18n.html("Delete style")}</button>
+      ${!captions ? `<button type="button" class="btn danger" id="style_delete" hidden>${i18n.html("Delete style")}</button>` : ""}
       <button type="button" class="btn" id="style_cancel">${i18n.html("Cancel")}</button>
-      <button type="button" class="btn primary" id="style_save">${i18n.html("Save style")}</button>
+      <button type="button" class="btn primary" id="style_save">${captions ? "Aplicar e gerar prévia" : i18n.html("Save style")}</button>
     </div>
   </form>`;
   const s = q => dlg.querySelector(q);
   const fallbackName = c.profile?.name || c.name || "";
-  const draft = () => ({name:s("#style_name").value.trim(), background:s("#style_background").value,
+  const draft = () => captions ? ({ink:s("#style_ink").value,accent:s("#style_accent").value,outline:s("#style_background").value,size:Number(s("#style_size").value),y:Number(s("#style_y").value)/100}) : ({name:s("#style_name").value.trim(), background:s("#style_background").value,
     ink:s("#style_ink").value, accent:s("#style_accent").value, detail:s("#style_detail").value,
     seal:s("#style_seal").checked, seal_name:s("#style_sealname").value.trim()});
   const fill = x => {
+    if (captions) {
+      s("#style_ink").value=x.ink || captionBase.ink;
+      s("#style_accent").value=x.accent || captionBase.accent;
+      s("#style_background").value=x.outline || x.background || captionBase.background;
+      s("#style_size").value=x.size ?? captionBase.size;
+      s("#style_y").value=Math.round((x.y ?? captionBase.y)*100);
+      return;
+    }
     s("#style_name").value = x.name || "";
     for (const k of ["background", "ink", "accent", "detail"]) s(`#style_${k}`).value = x[k] || STYLE_BASE[k];
     s("#style_seal").checked = !!x.seal;
@@ -1752,6 +1767,15 @@ async function openInteractionStyles(given) {
   let previewAt = 0, timer = 0, deleteArmed = "";
   const refresh = () => {
     const picked = s("#style_pick").value, isYouTube = picked === "";
+    if (captions) {
+      for (const q of ["#style_background","#style_ink","#style_accent","#style_size","#style_y"]) s(q).disabled=isYouTube;
+      const d=draft(),sample=s("#style_sample_text");
+      sample.style.color=d.ink;sample.style.webkitTextStroke=`.7px ${d.outline}`;
+      sample.style.fontSize=`${Math.max(8,Math.min(34,d.size/6))}px`;
+      sample.style.top=`${Math.max(10,Math.min(90,d.y*100))}%`;
+      s("#style_sample_accent").style.color=d.accent;
+      return;
+    }
     for (const q of ["#style_name", "#style_background", "#style_ink", "#style_accent", "#style_detail",
                      "#style_seal", "#style_sealname"]) s(q).disabled = isYouTube;
     s("#style_save").disabled = isYouTube;
@@ -1763,7 +1787,8 @@ async function openInteractionStyles(given) {
   };
   s("#style_pick").addEventListener("change", () => {
     const picked = s("#style_pick").value;
-    if (picked === "__new") fill({...STYLE_BASE, seal:true, seal_name:fallbackName});
+    if (captions) fill(picked && picked!=="__new" ? styles.find(x=>x.id===picked)||captionBase : captionBase);
+    else if (picked === "__new") fill({...STYLE_BASE, seal:true, seal_name:fallbackName});
     else if (picked) fill(styles.find(x => x.id === picked) || {...STYLE_BASE, seal:true, seal_name:fallbackName});
     else fill({...STYLE_BASE, seal:false, seal_name:""});
     s("#style_why").textContent = "";
@@ -1775,7 +1800,7 @@ async function openInteractionStyles(given) {
   s("#styleform").addEventListener("submit", e => e.preventDefault());
   s("#style_cancel").addEventListener("click", () => dlg.close());
   s("#style_youtube").addEventListener("click", () => {
-    s("#style_pick").value = "__new"; fill({...STYLE_BASE, seal:true, seal_name:fallbackName});
+    s("#style_pick").value = captions ? "" : "__new"; fill(captions ? captionBase : {...STYLE_BASE, seal:true, seal_name:fallbackName});
     s("#style_why").textContent = ""; refresh();
   });
   if (s("#style_ai")) s("#style_ai").addEventListener("click", async e => {
@@ -1790,6 +1815,14 @@ async function openInteractionStyles(given) {
   });
   s("#style_save").addEventListener("click", async e => {
     const picked = s("#style_pick").value, button = e.currentTarget;
+    if (captions) {
+      const value=picked ? draft() : null;
+      if (value && (!Number.isFinite(value.size)||value.size<50||value.size>200||!Number.isFinite(value.y)||value.y<.1||value.y>.9)) return toast("Use tamanho entre 50 e 200 e posição entre 10% e 90%.","bad");
+      button.disabled=true;
+      try { await options.onSave(value); dlg.close(); }
+      catch (err) { toast(err.message,"bad"); button.disabled=false; }
+      return;
+    }
     if (!picked || !s("#style_name").value.trim()) return toast(i18n.t("Give the style a name."), "bad");
     button.disabled = true;
     try {
@@ -1798,7 +1831,7 @@ async function openInteractionStyles(given) {
       dlg.close(); await tick(); updateStyleLabels(); toast(i18n.t("Saved. New clips use this style."), "ok");
     } catch (err) { toast(err.message, "bad"); button.disabled = false; }
   });
-  s("#style_delete").addEventListener("click", async e => {
+  if (!captions) s("#style_delete").addEventListener("click", async e => {
     const picked = s("#style_pick").value, button = e.currentTarget;
     if (!picked || picked === "__new") return;
     if (deleteArmed !== picked) {
@@ -1812,7 +1845,7 @@ async function openInteractionStyles(given) {
       dlg.close(); await tick(); updateStyleLabels(); toast(i18n.t("Style deleted"), "ok");
     } catch (err) { toast(err.message, "bad"); button.disabled = false; }
   });
-  fill(selected ? (styles.find(x => x.id === selected) || {...STYLE_BASE, seal:true, seal_name:fallbackName})
+  fill(captions ? options.appearance || captionBase : selected ? (styles.find(x => x.id === selected) || {...STYLE_BASE, seal:true, seal_name:fallbackName})
                 : {...STYLE_BASE, seal:false, seal_name:""});
   refresh();
   dlg.showModal();

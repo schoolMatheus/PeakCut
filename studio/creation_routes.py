@@ -192,6 +192,8 @@ def install(app, quota, throttle):
                 store.save(project)
             elif action == 'feedback':
                 return guarded(creation.queue_feedback, project, body.get('text', ''), remember=body.get('remember') is True)
+            elif action == 'correct_captions':
+                return guarded(creation.queue_caption_correction, project, body.get('text', ''), body.get('sha256'), body.get('style'))
             elif action == 'approve_narration':
                 guarded(creation.previews.approve_narration, project, body.get('sha256'),
                         save_favorite=body.get('save_favorite') is True, name=body.get('name', ''))
@@ -203,8 +205,12 @@ def install(app, quota, throttle):
                     raise HTTPException(400, 'Escolha um estilo de legenda disponível no PeakCut.')
                 if not project.get('integrated'):
                     raise HTTPException(400, 'Gere e revise a narração antes da prévia das legendas.')
+                from .creation_timeline import CaptionAppearance
+                appearance = body.get('appearance', project.get('caption_appearance'))
+                if appearance is not None:
+                    appearance = guarded(CaptionAppearance.model_validate, appearance).model_dump()
                 creation.invalidate(project, 4)
-                project.update(caption_style=body['style'], review_captions=True, stage=4, status='ready')
+                project.update(caption_style=body['style'], caption_appearance=appearance, review_captions=True, stage=4, status='ready')
                 store.save(project)
             elif action == 'approve_captions':
                 guarded(creation.previews.approve_captions, project, body.get('sha256'))

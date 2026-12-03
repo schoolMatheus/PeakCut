@@ -4,6 +4,9 @@ Antes de novos projetos pela interface, o usuário conclui o primeiro acesso em 
 
 Estas são as regras gerais de execução de todas as etapas. Elas devem ser combinadas com o prompt da etapa atual e com os documentos de entrada necessários. Não substitua a leitura das instruções pela leitura dos documentos gerados.
 
+REGRA PERMANENTE DE TEXTOS NO VÍDEO
+Use somente o título visual curto e uma camada de legendas principais sincronizadas com a narração. Não crie caixas de comentário, faixas pretas com texto branco, legendas duplicadas ou frases explicativas adicionais sobre a mídia. O campo overlays deve permanecer vazio e o título usa title_pop_v1. Esta regra também vale para retomadas, correções automáticas e novas sessões de criação. Preserve a narração, os tempos e o estilo de legenda escolhido pelo usuário.
+
 CONSULTA OBRIGATÓRIA À PASTA DE PROMPTS
 
 Antes de iniciar, retomar ou refazer uma etapa, o sistema deve consultar a pasta criacao_de_videos da instalação do PeakCut e ler novamente este arquivo e o arquivo integral da etapa atual.

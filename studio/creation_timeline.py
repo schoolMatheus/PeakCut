@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_serializer, model_validator
 
 ID = Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{1,80}$')]
 Frame = Annotated[int, Field(ge=0, le=216000, strict=True)]
@@ -81,6 +81,21 @@ class Asset(Data):
     file: Annotated[str, Field(min_length=1, max_length=240)]
 
 
+class CaptionAppearance(Data):
+    ink: Annotated[str, Field(pattern=r'^#[0-9A-Fa-f]{6}$')]
+    accent: Annotated[str, Field(pattern=r'^#[0-9A-Fa-f]{6}$')]
+    outline: Annotated[str, Field(pattern=r'^#[0-9A-Fa-f]{6}$')]
+    size: Annotated[float, Field(ge=50, le=200)]
+    y: Annotated[float, Field(ge=.1, le=.9)]
+
+    @model_validator(mode='before')
+    @classmethod
+    def real_numbers(cls, value):
+        if isinstance(value, dict) and any(isinstance(value.get(key), bool) for key in ('size', 'y')):
+            raise ValueError('Tamanho e posição da legenda precisam ser números.')
+        return value
+
+
 class Format(Data):
     width: Literal[1080] = 1080
     height: Literal[1920] = 1920
@@ -88,6 +103,15 @@ class Format(Data):
     durationInFrames: Length
     safeAreaProfile: Literal['shorts-default-v1'] = 'shorts-default-v1'
     captionStyle: Literal['segment_v1', 'bounce', 'hype', 'clean'] = 'segment_v1'
+    captionAppearance: CaptionAppearance | None = None
+
+    @model_serializer(mode='wrap')
+    def saved_format(self, handler):
+        result = handler(self)
+        # Older approved timelines had no appearance field. Keep their hashes.
+        if self.captionAppearance is None:
+            result.pop('captionAppearance', None)
+        return result
 
 
 class Transition(Data):
@@ -344,7 +368,8 @@ def migrate(legacy):
                                   'gainDb': max(-80, 20*math.log10(volume)) if volume else -80,
                                   'loop': bool(track.get('loop', False)),
                                   'fadeInFrames': min(3, duration), 'fadeOutFrames': min(6, duration)}]})
-    return {'schemaVersion': '2.0', 'format': {'durationInFrames': total, 'captionStyle': legacy.get('caption_style', 'segment_v1')},
+    return {'schemaVersion': '2.0', 'format': {'durationInFrames': total, 'captionStyle': legacy.get('caption_style', 'segment_v1'),
+            'captionAppearance': legacy.get('caption_appearance')},
             'assets': assets, 'tracks': tracks, 'transitions': transitions}
 
 

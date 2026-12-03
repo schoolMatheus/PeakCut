@@ -7,17 +7,20 @@ const favorite={...recipe,id:'favorite-1',name:'Minha voz calma',at:1,source:'us
 const settings={search:{},voice:{...recipe,has_key:true},review:{},max_context_chars:240000};
 let project={id:'pa',creator:'a',theme:'Céu azul',status:'waiting_narration',stage:3,artifacts:{},documents:{},voice_config:recipe,caption_style:'clean',review_narration:true,review_captions:true,narration_preview:{audio:'audio/narration.mp3',sha256:'voice-hash',voice_config:recipe}};
 const nodes=Object.fromEntries(['panel','project','list','memory','services','progress','pane-new','pane-projects','pane-memory','pane-services','new-voice-controls','new-captions'].map(id=>['#creation-'+id,{innerHTML:''}]));
-const listeners={},sent=[],errors=[];
+const listeners={},sent=[],errors=[],styleEditors=[];
+let decisionError='',decisionWait=null;
 const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const context=vm.createContext({window:{},S:{creators:[{id:'a',style:'clean'},{id:'b'}],status:{styles:{bounce:'Bounce',hype:'Hype',clean:'Clean'}}},esc:escape,capPrev:style=>`<span>existing-${style}</span>`,
  document:{querySelector:s=>nodes[s]||null,addEventListener:(event,fn)=>listeners[event]=fn},
  api:async url=>url==='/api/creation/projects'?[project]:url==='/api/creation/settings'?structuredClone(settings):url.includes('/memory/')?{niche:'Ciência',preferences:[],voices:[favorite]}:project,
- send:async (url,body,method)=>{sent.push({url,body,method});return url.endsWith('/decision')?project:url.includes('/memory/')?{voices:[favorite],preferences:[]}:url==='/api/creation/settings'?structuredClone(settings):project;},
+ openInteractionStyles:async(cid,options)=>styleEditors.push({cid,...options}),
+ send:async (url,body,method)=>{sent.push({url,body,method});if(url.endsWith('/decision')){if(decisionWait)await decisionWait;if(decisionError)throw Error(decisionError);}return url.endsWith('/decision')?project:url.includes('/memory/')?{voices:[favorite],preferences:[]}:url==='/api/creation/settings'?structuredClone(settings):project;},
  toast:(message,kind)=>{if(kind==='bad')errors.push(message);}});
 vm.runInContext(fs.readFileSync('web/creation.js','utf8'),context);
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const click=(action,extra={})=>listeners.click({target:{closest:()=>({dataset:{create:action,...extra}})},preventDefault(){}});
 const change=(id,value)=>listeners.change({target:{id,value}});
+const input=(id,value)=>{nodes['#'+id]={value};listeners.input({target:{id,value}});};
 const submit=()=>listeners.submit({target:{id:'creation-new',querySelector:()=>({disabled:false})},preventDefault(){}});
 (async()=>{
  context.window.PeakCutCreation.mount('a');await settle();
@@ -66,6 +69,53 @@ const submit=()=>listeners.submit({target:{id:'creation-new',querySelector:()=>(
  await click('caption-style',{scope:'review',style:'clean'});
  await click('approve-captions');
  assert.equal(sent.at(-1).body.sha256,'caption-hash');
+ assert.match(nodes['#creation-project'].innerHTML,/Correções nesta prévia/);
+ assert.match(nodes['#creation-project'].innerHTML,/caixas|sobreposições/i,'The correction prompt must include scene elements');
+ nodes['[data-create="approve-captions"]']={disabled:false};
+ input('creation-caption-corrections','Troque "seu azul" por "céu azul".');
+ assert.equal(nodes['[data-create="approve-captions"]'].disabled,true,'An unsent text request blocks approval');
+ const beforeTextApproval=sent.length;await click('approve-captions');assert.equal(sent.length,beforeTextApproval);
+ project={...project,caption_correction_message:'Não foi possível corrigir. Tente novamente.'};
+ context.window.PeakCutCreation.refresh([project]);
+ assert.match(nodes['#creation-project'].innerHTML,/Troque &quot;seu azul&quot; por &quot;céu azul&quot;/,'Polling must restore unsent text');
+ assert.doesNotMatch(nodes['#creation-project'].innerHTML,/Não foi possível corrigir/,'Do not repeat old correction summaries above the form');
+ decisionError='IA indisponível';await click('correct-captions');decisionError='';
+ assert.equal(sent.at(-1).body.action,'correct_captions');assert.equal(sent.at(-1).body.sha256,'caption-hash');assert.equal(sent.at(-1).body.style,'clean');
+ assert.equal(sent.at(-1).body.text,'Troque "seu azul" por "céu azul".');
+ project={...project,caption_correction_message:'Outra atualização'};context.window.PeakCutCreation.refresh([project]);
+ assert.match(nodes['#creation-project'].innerHTML,/Troque &quot;seu azul&quot;/,'Failed requests retain their draft');
+ await click('correct-captions');
+ assert.doesNotMatch(nodes['#creation-project'].innerHTML,/Troque &quot;seu azul&quot;/,'Accepted requests clear their draft');
+ input('creation-caption-corrections','Pedido anterior');
+ project={...project,captions_preview:{...project.captions_preview,sha256:'caption-new'}};context.window.PeakCutCreation.refresh([project]);
+ assert.doesNotMatch(nodes['#creation-project'].innerHTML,/Pedido anterior/,'A new preview gets its own draft');
+ await click('caption-custom-style');
+ assert.equal(styleEditors.at(-1).cid,'a');assert.equal(styleEditors.at(-1).mode,'captions');assert.equal(styleEditors.at(-1).preset,'clean');
+ const appearance={ink:'#eeeeee',accent:'#ff0000',outline:'#112233',size:125,y:.65};
+ await styleEditors.at(-1).onSave(appearance);
+ assert.equal(sent.at(-1).body.action,'preview_captions');assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1).body.appearance)),appearance);
+ assert.equal(nodes['[data-create="approve-captions"]'].disabled,true,'Changed appearance requires a new preview');
+ const oldStyleEditor=styleEditors.at(-1),beforeStaleEditor=sent.length;
+ context.window.PeakCutCreation.mount('b');await settle();await oldStyleEditor.onSave(null);
+ assert.equal(sent.length,beforeStaleEditor,'A modal opened on another project cannot write to the current project');
+ context.window.PeakCutCreation.mount('a');await settle();
+ await click('caption-custom-style');await styleEditors.at(-1).onSave(null);
+ assert.equal(sent.at(-1).body.appearance,null,'The default option restores the selected preset');
+ input('creation-caption-corrections','Pedido em trânsito');
+ let finish;decisionWait=new Promise(resolve=>finish=resolve);
+ const pendingCorrection=click('correct-captions');await settle();
+ context.window.PeakCutCreation.mount('b');await settle();finish();await pendingCorrection;decisionWait=null;
+ context.window.PeakCutCreation.mount('a');await settle();
+ assert.match(nodes['#creation-project'].innerHTML,/Pedido em trânsito/,'A late response must not clear the draft after leaving the project');
+ decisionWait=new Promise(resolve=>finish=resolve);
+ const editedWhileSending=click('correct-captions');await settle();
+ input('creation-caption-corrections','Um pedido novo enquanto envia');finish();await editedWhileSending;decisionWait=null;
+ assert.match(nodes['#creation-project'].innerHTML,/Um pedido novo enquanto envia/,'Accepting the submitted request must preserve newer typing');
+ input('creation-caption-corrections','');
+ const beforeEmpty=sent.length;await click('correct-captions');assert.equal(sent.length,beforeEmpty,'An empty correction must not call the service');
+ await click('caption-custom-style');const beforeNewHash=sent.length,newHashEditor=styleEditors.at(-1);
+ project={...project,captions_preview:{...project.captions_preview,sha256:'caption-latest'}};context.window.PeakCutCreation.refresh([project]);
+ await newHashEditor.onSave(appearance);assert.equal(sent.length,beforeNewHash,'A modal for an older preview cannot overwrite the current preview');
  await click('favorite',{index:'0'});
  assert.equal(sent.at(-1).url,'/api/creation/settings');
  assert.equal(sent.at(-1).body.replace_voice,true,'Applying a favorite must replace previous voice controls');

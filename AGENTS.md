@@ -69,3 +69,6 @@ are there, and only then offer to delete the old folder. Never delete anything w
 - **Pages** are plain HTML, CSS and JavaScript. Keep the existing palette, no shadows, and hover states that
   change colour only.
 - Comments and messages are written in plain language for people who do not program. Keep that tone.
+- **Video creation text** uses only the short title and the main caption layer. Never generate an extra
+  commentary box, black lower third or duplicate subtitles. Enforce `creation_policy.clean_text_layers`
+  in the creation workflow, including resumed projects and automatic repairs; preserve narration and caption timing.

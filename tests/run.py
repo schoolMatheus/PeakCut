@@ -62,6 +62,8 @@ def main() -> int:
                 ("creation narration and caption review gates", ["tests/test_creation_review_gates.py"]),
                 ("creation complete voice recipes", ["tests/test_creation_voice_recipes.py"]),
                 ("creation native caption previews", ["tests/test_creation_caption_previews.py"]),
+                ("creation caption appearance and persistent text corrections", ["tests/test_creation_caption_corrections.py"]),
+                ("creation without extra commentary boxes", ["tests/test_creation_text_policy.py"]),
                 ("creation timeline contract and migration", ["tests/test_creation_timeline.py"]),
                 ("creation Remotion worker boundaries", ["tests/test_creation_remotion.py"]),
                 ("creation network and services", ["tests/test_creation_services.py"]),

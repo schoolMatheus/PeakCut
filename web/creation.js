@@ -2,7 +2,7 @@
 window.PeakCutCreation = (() => {
   const C = {cid:"", pid:"", project:null, projects:[], memory:null, settings:null, voiceDrafts:{},
     projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:"", drafts:{}, uploadedMedia:{}, uploadingMedia:{}, uploadErrors:{}, loadEpoch:0, section:"new",
-    newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",reviewNarration:true,reviewCaptions:true,newTouched:{},setupOpenedFor:'',reviewDrafts:{},captionReviewKey:"",captionReviewStyle:""};
+    newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",reviewNarration:true,reviewCaptions:true,newTouched:{},setupOpenedFor:'',reviewDrafts:{},captionDrafts:{},captionReviewKey:"",captionReviewStyle:""};
   const sections={new:"Novo vídeo",projects:"Projetos",setup:"Configurações de criação",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
   const voiceFields=['provider','model','voice','speed','direction','stability','similarity_boost','style','use_speaker_boost','request_config'];
   const captionStyles=['bounce','hype','clean'];
@@ -407,23 +407,37 @@ window.PeakCutCreation = (() => {
     if(approve)approve.disabled=!!issue;
     if(status)status.textContent=issue;
   }
+  const captionKey = () => `${C.cid}:${C.pid}:${C.project?.captions_preview?.sha256||'draft'}`;
+  function captionDraft() {
+    const p=C.project,key=captionKey();
+    if(!C.captionDrafts[key])C.captionDrafts[key]={text:'',style:p?.captions_preview?.style||p?.caption_style||'bounce',appearance:p?.caption_appearance||null,previewAppearance:p?.captions_preview?.appearance??p?.caption_appearance??null};
+    return C.captionDrafts[key];
+  }
+  const sameAppearance = (a,b) => ['ink','accent','outline','size','y'].every(k=>(a?.[k]??null)===(b?.[k]??null));
   function captionReview(p) {
     if(p.status!=='waiting_captions')return '';
     const preview=p.captions_preview;
-    const key=`${C.cid}:${C.pid}:${preview?.sha256||'draft'}`;
-    if(C.captionReviewKey!==key){C.captionReviewKey=key;C.captionReviewStyle=preview?.style||p.caption_style||'bounce';}
+    const draft=captionDraft();
+    C.captionReviewKey=captionKey();C.captionReviewStyle=draft.style;
     return `<section class="creation-review-preview"><h3>Revise as legendas antes do piloto</h3><p class="help">Confira o estilo, o tamanho e a posição das legendas no trecho e na imagem abaixo.</p>
       <div id="creation-review-caption-options">${captionChoices(C.captionReviewStyle,'review')}</div>
+      <div class="row creation-caption-custom-style">${button('caption-custom-style','Estilo personalizado')}</div>
+      <div class="creation-caption-review-grid"><div class="creation-caption-media">
       ${preview?.video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(preview.video)}"></video>`:''}
-      ${preview?.image?`<img class="creation-caption-still" src="${file(preview.image)}" alt="Prévia do estilo de legenda em um quadro do vídeo">`:''}
-      <p class="help" id="creation-caption-review-status" role="status"></p><div class="row">${button('preview-captions','Gerar prévia com este estilo')}${preview?.sha256?button('approve-captions','Aprovar legendas e montar o piloto','',true):''}</div></section>`;
+      ${preview?.image?`<details><summary>Ver imagem da prévia</summary><img class="creation-caption-still" src="${file(preview.image)}" alt="Prévia do estilo de legenda em um quadro do vídeo"></details>`:''}
+      </div><div class="creation-caption-corrections">
+      <label class="f">Correções nesta prévia<textarea id="creation-caption-corrections" rows="3" maxlength="4000" placeholder="Ex.: corrija a grafia de um nome, remova a caixa preta ou mova o texto da cena que cobre a legenda.">${esc(draft.text)}</textarea></label>
+      <p class="help">Peça à IA correções no texto ou nas sobreposições. Ajuste a aparência em Estilo personalizado.</p>
+      <div class="row">${button('correct-captions','Pedir correção e gerar prévia',!preview?.sha256?'disabled':'')}</div>
+      <p class="help" id="creation-caption-review-status" role="status"></p><div class="row">${button('preview-captions','Gerar prévia com este estilo')}${preview?.sha256?button('approve-captions','Aprovar legendas e montar o piloto','',true):''}</div></div></div></section>`;
   }
   function updateCaptionApproval() {
     const p=C.project;if(p?.status!=='waiting_captions')return;
-    const changed=p.captions_preview?.style!==C.captionReviewStyle;
+    const draft=captionDraft(),textPending=!!draft.text.trim();
+    const changed=p.captions_preview?.style!==draft.style||!sameAppearance(draft.appearance,draft.previewAppearance);
     const approve=document.querySelector('[data-create="approve-captions"]'),status=document.querySelector('#creation-caption-review-status');
-    if(approve)approve.disabled=changed;
-    if(status)status.textContent=changed?'Gere uma nova prévia com o estilo escolhido antes de aprovar.':'';
+    if(approve)approve.disabled=changed||textPending;
+    if(status)status.textContent=textPending?'Envie ou apague o pedido de correção antes de aprovar.':changed?'Gere uma nova prévia com o estilo escolhido antes de aprovar.':'';
   }
 
   function drawProject() {
@@ -510,7 +524,7 @@ window.PeakCutCreation = (() => {
     if(action==='caption-style'){
       if(!captionStyles.includes(element.dataset.style))throw Error('Estilo de legenda inválido.');
       const review=element.dataset.scope==='review';
-      if(review){C.captionReviewStyle=element.dataset.style;const target=document.querySelector('#creation-review-caption-options');if(target)target.innerHTML=captionChoices(C.captionReviewStyle,'review');updateCaptionApproval();}
+      if(review){C.captionReviewStyle=element.dataset.style;captionDraft().style=C.captionReviewStyle;const target=document.querySelector('#creation-review-caption-options');if(target)target.innerHTML=captionChoices(C.captionReviewStyle,'review');updateCaptionApproval();}
       else {C.captionStyle=element.dataset.style;C.newTouched.captionStyle=true;const target=document.querySelector('#creation-new-captions');if(target)target.innerHTML=captionChoices(C.captionStyle,'new');}
       return;
     }
@@ -521,10 +535,32 @@ window.PeakCutCreation = (() => {
       return decision('approve_narration',{sha256:preview.sha256,save_favorite:document.querySelector('#creation-save-approved-voice')?.checked===true,name:document.querySelector('#creation-approved-voice-name')?.value.trim()||''});
     }
     if(action==='retry-narration')return decision('retry_narration',{voice_config:parseRecipe(document.querySelector('#creation-review-voice-json')?.value??C.reviewDrafts[narrationKey()])});
-    if(action==='preview-captions')return decision('preview_captions',{style:C.captionReviewStyle||C.project?.caption_style||'bounce'});
+    if(action==='caption-custom-style'){
+      if(C.project?.status!=='waiting_captions')return;
+      const cid=C.cid,pid=C.pid,key=captionKey(),draft=captionDraft();
+      return openInteractionStyles(cid,{mode:'captions',appearance:draft.appearance,preset:draft.style,onSave:async appearance=>{
+        if(C.cid!==cid||C.pid!==pid||captionKey()!==key||C.project?.status!=='waiting_captions')return;
+        draft.appearance=appearance;updateCaptionApproval();
+        await decision('preview_captions',{style:draft.style,appearance});
+      }});
+    }
+    if(action==='preview-captions'){const draft=captionDraft();return decision('preview_captions',{style:draft.style,appearance:draft.appearance});}
+    if(action==='correct-captions'){
+      const preview=C.project?.captions_preview,draft=captionDraft(),text=draft.text.trim();
+      if(C.project?.status!=='waiting_captions'||!preview?.sha256)throw Error('Aguarde uma prévia das legendas para pedir a correção.');
+      if(!text)throw Error('Descreva o que deseja corrigir nesta prévia.');
+      const submitted=draft.text;
+      if(await decision('correct_captions',{sha256:preview.sha256,style:draft.style,text})){
+        if(draft.text===submitted)draft.text='';
+        C.projectStamp='';drawProject();
+      }
+      return;
+    }
     if(action==='approve-captions'){
       const preview=C.project?.captions_preview;if(C.project?.status!=='waiting_captions'||!preview?.sha256)throw Error('Aguarde uma prévia das legendas para aprovar.');
-      if(preview.style!==C.captionReviewStyle)throw Error('Gere uma prévia com o estilo escolhido antes de aprovar.');
+      const draft=captionDraft();
+      if(draft.text.trim())throw Error('Envie ou apague o pedido de correção antes de aprovar.');
+      if(preview.style!==draft.style||!sameAppearance(draft.appearance,draft.previewAppearance))throw Error('Gere uma prévia com o estilo escolhido antes de aprovar.');
       return decision('approve_captions',{sha256:preview.sha256});
     }
     if(action==='use-new-favorite'){
@@ -556,8 +592,8 @@ window.PeakCutCreation = (() => {
     }
   }
 
-  document.addEventListener("click",async event=>{const element=event.target.closest("[data-create]");if(!element)return;event.preventDefault();element.disabled=true;try{await act(element.dataset.create,element);}catch(error){toast(error.message,"bad");}finally{element.disabled=false;}});
-  document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key){C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;C.newTouched[key]=true;}if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}});
+  document.addEventListener("click",async event=>{const element=event.target.closest("[data-create]");if(!element)return;event.preventDefault();element.disabled=true;try{await act(element.dataset.create,element);}catch(error){toast(error.message,"bad");}finally{element.disabled=false;updateCaptionApproval();}});
+  document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key){C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;C.newTouched[key]=true;}if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}if(event.target.id==='creation-caption-corrections'){captionDraft().text=event.target.value;updateCaptionApproval();}});
   document.addEventListener("change",async event=>{
     if(event.target.id==='creation-asset'){
       try{await uploadMedia(event.target);}catch(error){toast(error.message,'bad');}return;

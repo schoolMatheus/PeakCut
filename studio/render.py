@@ -167,8 +167,16 @@ def _hook_events(hook, dur, y):
     return ev
 
 
-def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y) -> str:
-    st = STYLES.get(style_name, STYLES["bounce"])
+def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y, appearance=None) -> str:
+    st = dict(STYLES.get(style_name, STYLES["bounce"]))
+    outline_color = '000000'
+    if appearance is not None:
+        def color(value):
+            return value[5:7] + value[3:5] + value[1:3]
+        st.update(base=color(appearance['ink']), active=color(appearance['accent']),
+                  strong=color(appearance['ink']), size=appearance['size'])
+        outline_color = color(appearance['outline'])
+        cap_y = H * appearance['y']
     words = [dict(w, s=w["s"] - CAPTION_LEAD, e=w["e"] - CAPTION_LEAD) for w in words]
     strong = {_key(h) for h in highlight if _key(h)}
     head = f"""[Script Info]
@@ -180,7 +188,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,{st['font']},{st['size']},&H00{st['base']},&H00{st['base']},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,{st['outline']},0,5,0,0,0,1
+Style: Cap,{st['font']},{st['size']:g},&H00{st['base']},&H00{st['base']},&H00{outline_color},&H00000000,0,0,0,0,100,100,0,0,1,{st['outline']},0,5,0,0,0,1
 Style: Hook,{HOOK['font']},{HOOK['size']},&H00{HOOK['ink']},&H00{HOOK['ink']},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
 
 [Events]

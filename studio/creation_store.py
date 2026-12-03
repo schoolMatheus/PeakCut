@@ -232,7 +232,8 @@ def public(project):
     keys = ('id', 'creator', 'theme', 'duration', 'aspect', 'platform', 'created', 'updated', 'stage',
             'status', 'message', 'documents', 'revision', 'approved_revision', 'artifacts', 'questions',
             'source_count', 'feedback', 'metrics', 'history', 'niche_proposal', 'voice_config', 'caption_style',
-            'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval')
+            'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval',
+            'caption_appearance', 'caption_correction_message')
     result = {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
     reports = project.get('single_narration', {}).get('review', {}).get('parts', [])
     if reports:

@@ -51,6 +51,100 @@ class Gates(unittest.TestCase):
             renderer.assert_not_called()
         return p
 
+    def caption_project(self):
+        from PIL import Image
+        p=self.generate();previews.approve_narration(p,p['narration_preview']['sha256'])
+        image=store.artifact(p,'assets/picture.png');image.parent.mkdir(parents=True,exist_ok=True)
+        Image.new('RGB',(108,192),'blue').save(image)
+        timeline=copy.deepcopy(p['integrated']);scene=timeline['scenes'][0];scene['media']='assets/picture.png'
+        words=[{'w':'O','s':0,'e':.1},{'w':'céu','s':.1,'e':.2},{'w':'é','s':.2,'e':.3},{'w':'azul.','s':.3,'e':.5}]
+        scene['caption_words']=words
+        scene['caption_alignment']={'audio_sha256':p['single_narration']['sha256'],
+            'source_words_sha256':store.digest(json.dumps(words,ensure_ascii=False,sort_keys=True))}
+        p['integrated']['scenes'][0]['media']='assets/picture.png'
+        p['caption_timeline']=timeline
+        video=store.artifact(p,'previews/captions.mp4');video.parent.mkdir(parents=True,exist_ok=True);video.write_bytes(b'preview')
+        still=video.with_suffix('.jpg');still.write_bytes(b'still')
+        p['captions_preview']={'video':'previews/captions.mp4','image':'previews/captions.jpg',
+            'sha256':'caption-hash','style':'bounce','identity':previews._caption_identity(p,timeline),
+            'video_sha256':creation._file_hash(video),'image_sha256':creation._file_hash(still)}
+        store.document(p,previews.CAPTIONS_DOC,'# Prévia das legendas')
+        p.update(status='waiting_captions',stage=4);store.save(p)
+        return p
+
+    def test_caption_text_correction_preserves_narration_and_invalidates_old_preview(self):
+        p=self.caption_project();voice=copy.deepcopy(p['single_narration']);approval=copy.deepcopy(p['narration_approval'])
+        result={'edits':[{'scene_id':'CENA-001','word_index':1,'original':'céu','replacement':'mundo'}],'summary':'Palavra corrigida.'}
+        with patch.object(creation,'ask',return_value=result):
+            self.assertTrue(previews.correct_captions(p,'Troque céu por mundo','caption-hash','bounce',operation_id='request-one'))
+        override=p['caption_overrides']['CENA-001']
+        self.assertEqual([w['w'] for w in override['words']],['O','mundo','é','azul.'])
+        self.assertEqual((override['words'][1]['s'],override['words'][1]['e']),(.1,.2))
+        self.assertEqual(p['single_narration'],voice);self.assertEqual(p['narration_approval'],approval)
+        self.assertNotIn('captions_approval',p);self.assertNotIn('captions_preview',p)
+        self.assertEqual(p['caption_preview_target'],{'scene_id':'CENA-001','word_index':1})
+
+    def test_invalid_caption_edits_have_no_partial_effect(self):
+        p=self.caption_project();before=copy.deepcopy(p)
+        for edit in ({'scene_id':'missing','word_index':1,'original':'céu','replacement':'mundo'},
+                     {'scene_id':'CENA-001','word_index':1,'original':'wrong','replacement':'mundo'},
+                     {'scene_id':'CENA-001','word_index':1,'original':'céu','replacement':''}):
+            edits=[{'scene_id':'CENA-001','word_index':0,'original':'O','replacement':'Um'},edit]
+            with patch.object(creation,'ask',return_value={'edits':edits,'summary':'Pedido'}):
+                with self.assertRaises(ValueError):previews.correct_captions(p,'Corrigir','caption-hash','bounce')
+            self.assertEqual(p.get('caption_overrides'),before.get('caption_overrides'))
+            self.assertEqual(p['captions_preview'],before['captions_preview'])
+
+    def test_caption_correction_queue_rejects_empty_requests_and_stale_previews(self):
+        p=self.caption_project()
+        with patch.object(creation.jobs,'submit_user') as submit:
+            for text,sha in (('','caption-hash'),('a'*5001,'caption-hash'),('Corrigir','old-hash')):
+                with self.assertRaises(ValueError):creation.queue_caption_correction(p,text,sha,'bounce')
+            submit.assert_not_called()
+
+    def test_caption_correction_retry_does_not_repeat_the_ai_edit(self):
+        p=self.caption_project()
+        result={'edits':[{'scene_id':'CENA-001','word_index':1,'original':'céu','replacement':'mundo'}],'summary':'Corrigido'}
+        with patch.object(creation.jobs,'submit_user'):
+            creation.queue_caption_correction(p,'Troque céu por mundo','caption-hash','bounce')
+        attempts=[]
+        def resume(cid,pid,**kwargs):
+            latest=store.get(cid,pid);attempts.append(1)
+            latest['status']='pending' if len(attempts)==1 else 'waiting_captions';store.save(latest)
+        try:
+            with patch.object(creation,'ask',return_value=result) as ask,patch.object(creation,'run',side_effect=resume):
+                creation._execute_request(self.cid,p['id'])
+                after=store.get(self.cid,p['id']);self.assertEqual(after['pending_operation']['phase'],'applied')
+                creation._execute_request(self.cid,p['id'])
+                self.assertEqual(ask.call_count,1)
+            self.assertNotIn('pending_operation',store.get(self.cid,p['id']))
+        finally:
+            creation._active.pop(creation.key(p),None)
+
+    def test_caption_correction_can_move_or_remove_overlapping_scene_text(self):
+        p=self.caption_project();voice=copy.deepcopy(p['single_narration']);approval=copy.deepcopy(p['narration_approval'])
+        overlays=[{'text':'Comentário','template_id':'lower_third_v1','at':0,'duration':.5,'x':.5,'y':.75},
+                  {'text':'Nota','template_id':'lower_third_v1','at':0,'duration':.5,'x':.5,'y':.8}]
+        for timeline in (p['integrated'],p['caption_timeline']):timeline['scenes'][0]['overlays']=copy.deepcopy(overlays)
+        result={'edits':[],'summary':'Caixa removida e nota reposicionada.','visual_edits':[
+            {'scene_id':'CENA-001','overlay_index':0,'original_text':'Comentário','action':'remove','x':.5,'y':.75},
+            {'scene_id':'CENA-001','overlay_index':1,'original_text':'Nota','action':'move','x':.5,'y':.45}]}
+        with patch.object(creation,'ask',return_value=result):
+            self.assertTrue(previews.correct_captions(p,'Tire a caixa e suba a nota','caption-hash','bounce'))
+        self.assertEqual(p['integrated']['scenes'][0]['overlays'],[{**overlays[1],'y':.45}])
+        self.assertEqual(p['single_narration'],voice);self.assertEqual(p['narration_approval'],approval)
+        self.assertNotIn('captions_preview',p)
+
+    def test_no_change_correction_recovers_review_state_after_restart(self):
+        p=self.caption_project();p.update(status='queued',caption_correction_message='Use Estilo personalizado.',
+            pending_operation={'kind':'caption_correction','id':'noop','phase':'applied','changed':False})
+        store.save(p)
+        with patch.object(creation,'run') as run,patch.object(creation,'ask') as ask:
+            creation._execute_request(self.cid,p['id'])
+        final=store.get(self.cid,p['id'])
+        self.assertEqual(final['status'],'waiting_captions');self.assertNotIn('pending_operation',final)
+        run.assert_not_called();ask.assert_not_called()
+
     def test_new_projects_store_explicit_review_options_and_safe_json(self):
         self.assertTrue(self.p['review_narration']);self.assertTrue(self.p['review_captions'])
         self.assertEqual(self.p['voice_config']['request_config'],self.recipe['request_config'])
