@@ -13,7 +13,7 @@ DATA = Path(tempfile.mkdtemp(prefix="pc-pt-asr-")).resolve()
 os.environ.update(PEAKCUT_DATA=str(DATA), DATABASE_URL="", PEAKCUT_FETCH_MODEL="0")
 os.environ.pop("PEAKCUT_MODELS", None)
 sys.path.insert(0, ".")
-from studio import config, fetch_model, transcribe  # noqa: E402
+from studio import config, ctx, fetch_model, transcribe  # noqa: E402
 
 
 class PortugueseSpeech(unittest.TestCase):
@@ -21,6 +21,41 @@ class PortugueseSpeech(unittest.TestCase):
         transcribe._pools.clear()
         transcribe._remote_lacks.clear()
         transcribe._remote_down_until = 0
+
+    def test_parallel_progress_keeps_the_owner_for_creation_cancellation_checks(self):
+        from studio import creation
+        audio = transcribe.np.full(48000, 1000, dtype=transcribe.np.int16)
+        project = {'creator': 'channel', 'id': 'project'}
+        updates = []
+        def progress(value):
+            creation.check(project)
+            updates.append((ctx.uid(), value))
+        with patch.object(transcribe, 'REMOTE', ''), patch.object(transcribe, 'COPIES', 2), \
+             patch.object(transcribe, 'BATCH', 1), patch.object(transcribe, '_chunks', return_value=[(0,16000),(16000,32000),(32000,48000)]), \
+             patch.object(transcribe, '_take_now', return_value=object()), \
+             patch.object(transcribe, 'decode_pieces', side_effect=lambda pieces, *_: [(['▁Olá'],[0.]) for _ in pieces]):
+            for owner in ('speech-owner-a', 'speech-owner-b'):
+                with ctx.as_user(owner):
+                    result = transcribe.transcribe(audio, lang='pt', on_progress=progress)
+                    self.assertEqual([word['w'] for word in result], ['Olá']*3)
+                    self.assertEqual({user for user, _ in updates}, {owner})
+                    self.assertEqual(len(updates), 3)
+                    updates.clear()
+
+    def test_parallel_progress_still_delivers_creation_cancellation(self):
+        import threading
+        from studio import creation
+        audio = transcribe.np.full(32000, 1000, dtype=transcribe.np.int16)
+        project = {'creator': 'channel', 'id': 'project'}
+        stopped = threading.Event()
+        stopped.set()
+        with ctx.as_user('speech-cancel-owner'), patch.dict(creation._active, {('speech-cancel-owner','channel','project'):stopped}), \
+             patch.object(transcribe, 'REMOTE', ''), patch.object(transcribe, 'COPIES', 2), \
+             patch.object(transcribe, 'BATCH', 1), patch.object(transcribe, '_chunks', return_value=[(0,16000),(16000,32000)]), \
+             patch.object(transcribe, '_take_now', return_value=object()), \
+             patch.object(transcribe, 'decode_pieces', side_effect=lambda pieces, *_: [(['▁Olá'],[0.]) for _ in pieces]):
+            with self.assertRaises(creation.Cancelled):
+                transcribe.transcribe(audio, lang='pt', on_progress=lambda *_: creation.check(project))
 
     def test_registry_and_legacy_directories(self):
         self.assertEqual(fetch_model.DEFAULT, "en")

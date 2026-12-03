@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import fetch_model
+from . import ctx, fetch_model
 
 _lock = threading.Lock()
 
@@ -381,7 +381,8 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
     if workers > 1 and len(groups) > 1:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(min(workers, len(groups)), thread_name_prefix="asr") as ex:
-            results = list(ex.map(decode, groups))
+            # Progress checks still belong to the person whose audio is being read.
+            results = list(ex.map(ctx.bind(decode), groups))
     else:
         results = [decode(g) for g in groups]
     for out in results:
