@@ -1,7 +1,7 @@
 /* The creation workspace uses the app's existing controls and authenticated API. */
 window.PeakCutCreation = (() => {
   const C = {cid:"", pid:"", project:null, projects:[], memory:null, settings:null, voiceDrafts:{},
-    projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:"", drafts:{}, uploadedMedia:{}, loadEpoch:0, section:"new",
+    projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:"", drafts:{}, uploadedMedia:{}, uploadingMedia:{}, uploadErrors:{}, loadEpoch:0, section:"new",
     newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",reviewNarration:true,reviewCaptions:true,newTouched:{},setupOpenedFor:'',reviewDrafts:{},captionReviewKey:"",captionReviewStyle:""};
   const sections={new:"Novo vídeo",projects:"Projetos",setup:"Configurações de criação",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
   const voiceFields=['provider','model','voice','speed','direction','stability','similarity_boost','style','use_speaker_boost','request_config'];
@@ -29,11 +29,33 @@ window.PeakCutCreation = (() => {
   }
 
   function mediaUpload() {
-    const uploaded=C.uploadedMedia[`${C.cid}:${C.pid}`];
-    return `<div class="creation-upload"><label class="f">Escolha um arquivo de mídia<input type="file" id="creation-asset" accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.mov,.mp3,.wav,.ogg,.flac"></label>
+    const key=`${C.cid}:${C.pid}`,uploaded=C.uploadedMedia[key],sending=C.uploadingMedia[key],error=C.uploadErrors[key];
+    const status=sending?`Enviando ${esc(sending)}…`:error?esc(error):uploaded?`Arquivo recebido: <b>${esc(uploaded)}</b>. Clique em <b>Retomar etapa</b> para continuar com a mídia disponível.`:'';
+    return `<div class="creation-upload"><input type="file" id="creation-asset" data-cid="${esc(C.cid)}" data-pid="${esc(C.pid)}" accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.mov,.mp3,.wav,.ogg,.flac" hidden>
+      ${button('upload',sending?'Enviando mídia…':'Adicionar mídia ao projeto',sending?'disabled':'')}
       <p class="help">Imagens, vídeos e áudios, até 100 MB ou o limite do servidor. Para adicionar uma trilha, escolha um áudio MP3, WAV, OGG ou FLAC.</p>
-      ${button('upload','Adicionar mídia ao projeto')}
-      <p id="creation-upload-status" class="help" role="status">${uploaded?`Arquivo recebido: <b>${esc(uploaded)}</b>. Clique em <b>Retomar etapa</b> para continuar com a mídia disponível.`:''}</p></div>`;
+      <p id="creation-upload-status" class="help" role="status">${status}</p></div>`;
+  }
+
+  async function uploadMedia(input) {
+    if(!input.files?.length)return;
+    if(input.dataset?.cid&&(input.dataset.cid!==C.cid||input.dataset.pid!==C.pid))return;
+    const cid=C.cid,pid=C.pid,key=`${cid}:${pid}`,selected=input.files[0];
+    if(C.uploadingMedia[key])return;
+    const url=base()+'/assets',data=new FormData();data.append('file',selected);
+    C.uploadingMedia[key]=selected.name;delete C.uploadErrors[key];
+    C.projectStamp='';drawProject();
+    try {
+      await api(url,{method:'POST',body:data});
+      C.uploadedMedia[key]=selected.name;
+      if(C.cid===cid&&C.pid===pid)toast('Mídia recebida. Clique em Retomar etapa para continuar.','ok');
+    } catch(error) {
+      C.uploadErrors[key]=error.message||'Não foi possível enviar o arquivo. Tente novamente pelo botão Adicionar mídia ao projeto.';
+      if(C.cid===cid&&C.pid===pid)throw error;
+    } finally {
+      delete C.uploadingMedia[key];
+      if(C.cid===cid&&C.pid===pid){C.projectStamp='';drawProject();}
+    }
   }
 
   function pauseNotice(p) {
@@ -41,7 +63,7 @@ window.PeakCutCreation = (() => {
     let reason=esc(p.message||'A etapa precisa de um ajuste para continuar.');
     let solution='<p>Resolva o motivo indicado acima e clique em <b>Retomar etapa</b> para continuar a produção.</p>';
     if(mediaPause(p)){
-      solution=`<ol><li>Selecione o arquivo no campo abaixo.</li><li>Clique em <b>Adicionar mídia ao projeto</b> e aguarde a confirmação do envio.</li><li>Clique em <b>Retomar etapa</b> para continuar a montagem.</li></ol>${mediaUpload()}`;
+      solution=`<ol><li>Clique em <b>Adicionar mídia ao projeto</b> e selecione o arquivo.</li><li>O envio começa após a seleção. Aguarde a confirmação.</li><li>Clique em <b>Retomar etapa</b> para continuar a montagem.</li></ol>${mediaUpload()}`;
     } else if(reviewSetupPause(p)){
       const review=C.settings?.review||{},missing=missingReviewSettings(),global=(review.provider||'global')==='global';
       reason=global?'A revisão está configurada para usar a IA global do PeakCut, por assinatura ou chave API. Não é necessário cadastrar uma chave Gemini. A produção aguarda a retomada com essa escolha.':'A revisão usa um serviço separado da IA global. Preencha a configuração desse serviço ou escolha Usar IA global do PeakCut.';
@@ -421,7 +443,7 @@ window.PeakCutCreation = (() => {
     else if(p.status==="waiting_references") actions=`<p>A pesquisa será revisada automaticamente ao retomar.</p><div class="row">${button("run","Retomar produção","",true)}</div>`;
     else if(p.status==='waiting_narration'||p.status==='waiting_captions')actions='';
     else if(active) actions=button("cancel","Interromper execução");
-    else if(p.status!=="done") actions=button("run","Retomar etapa",reviewSetupPause(p)&&missingReviewSettings().length?'disabled title="Confira a IA escolhida para a revisão antes de retomar"':'',true);
+    else if(p.status!=="done") actions=button("run","Retomar etapa",C.uploadingMedia[`${C.cid}:${C.pid}`]?'disabled title="Aguarde o envio da mídia terminar"':reviewSetupPause(p)&&missingReviewSettings().length?'disabled title="Confira a IA escolhida para a revisão antes de retomar"':'',true);
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
     target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):`<p class="creation-message">${esc(p.message||"")}</p>`}
       ${narrationReview(p)}${captionReview(p)}
@@ -529,19 +551,17 @@ window.PeakCutCreation = (() => {
     if(action==="favorite") {const v=C.memory.voices[Number(element.dataset.index)];C.settings=await send("/api/creation/settings",{voice:favoriteRecipe(v),replace_voice:true},"PUT");drawServices();return toast("Voz selecionada. Confira a chave do provedor.","ok");}
     if(action==="remove-favorite") {const voices=C.memory.voices.filter((_,index)=>index!==Number(element.dataset.index));await saveChannelMemory({voices});return toast("Voz removida dos favoritos.","ok");}
     if(action==="upload") {
-      const input=document.querySelector('#creation-asset');if(!input?.files?.length)throw Error('Escolha um arquivo para adicionar ao projeto.');
-      const cid=C.cid,pid=C.pid,selected=input.files[0],data=new FormData();data.append('file',selected);
-      await api(base()+'/assets',{method:'POST',body:data});
-      C.uploadedMedia[`${cid}:${pid}`]=selected.name;
-      if(C.cid!==cid||C.pid!==pid)return;
-      C.projectStamp='';drawProject();
-      return toast('Mídia recebida. Clique em Retomar etapa para continuar.','ok');
+      const input=document.querySelector('#creation-asset');if(!input)return;
+      input.value='';input.click();return;
     }
   }
 
   document.addEventListener("click",async event=>{const element=event.target.closest("[data-create]");if(!element)return;event.preventDefault();element.disabled=true;try{await act(element.dataset.create,element);}catch(error){toast(error.message,"bad");}finally{element.disabled=false;}});
   document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key){C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;C.newTouched[key]=true;}if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}});
   document.addEventListener("change",async event=>{
+    if(event.target.id==='creation-asset'){
+      try{await uploadMedia(event.target);}catch(error){toast(error.message,'bad');}return;
+    }
     if(event.target.id==='creation-review-provider'){
       const fields=document.querySelector('#creation-review-fields');if(fields)fields.innerHTML=reviewFields(event.target.value);return;
     }
