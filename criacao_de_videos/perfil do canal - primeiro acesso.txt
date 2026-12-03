@@ -8,4 +8,4 @@ Uma sugestão de voz é editável e só passa a valer quando o usuário a adota 
 
 O perfil inclui nicho confirmado, público, canais ou vídeos de referência, características apreciadas, direção de voz, preferências de roteiro e edição, duração padrão, estilo de legenda e opções de revisão. Persistir rascunho não significa concluir o perfil. Dados incompletos não autorizam começar novos projetos. Projetos já existentes preservam a cópia das configurações com que foram criados.
 
-Todos os vídeos seguem 9:16. Cada narração integral é sintetizada em uma única requisição com uma só voz. Referências de estilo não substituem a pesquisa factual de pelo menos 20 fontes distintas para cada vídeo. Cada etapa continua consultando os prompts da pasta e os documentos gerados.
+Todos os vídeos seguem 9:16. Cada narração integral é sintetizada em uma única requisição com uma só voz. Referências de estilo não substituem a pesquisa factual com cobertura e confirmação automática das afirmações de cada vídeo. Cada etapa continua consultando os prompts da pasta e os documentos gerados.

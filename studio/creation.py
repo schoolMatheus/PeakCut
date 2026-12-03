@@ -12,6 +12,7 @@ from . import ai, config, creators, ctx, jobs, media, usage
 from . import creation_prompts as instructions, creation_store as store
 from . import creation_previews as previews
 from . import creation_web as web, creation_render as movie
+from . import creation_context as context_views, creation_research as evidence
 
 R = '01_pesquisa_referencias.md'
 S = '02_roteiro_audiovisual.md'
@@ -25,10 +26,6 @@ _active = {}
 
 
 class Cancelled(Exception):
-    pass
-
-
-class ResearchDecision(store.Pending):
     pass
 
 
@@ -76,34 +73,31 @@ def snapshot(project, stage, operation, extra=None):
         require_research(project)
     docs = store.read_documents(project, INPUTS[stage])
     # A partial research/review and narration directions also travel on retries.
-    for name in ([R] if stage == 1 else [N, I] if stage == 3 else [P] if stage == 4 else []):
+    for name in ([N, I] if stage == 3 else [P] if stage == 4 else []):
         if name in project['documents'] and name not in docs:
             docs.update(store.read_documents(project, [name]))
     for name in (previews.NARRATION_DOC, previews.CAPTIONS_DOC, V):
         if int(name[:2]) <= stage and name in project['documents'] and name not in docs:
             docs.update(store.read_documents(project, [name]))
+    archive_characters = {name: len(text) for name, text in docs.items()}
+    docs, extra = context_views.prepare(project, stage, docs, extra)
     context = {'theme': project['theme'], 'duration': project['duration'], 'aspect': '9:16',
                'platform': project['platform'], 'brief': project.get('brief', ''),
                'preferences': project['memory'], 'feedback': project.get('feedback', []),
                **(extra or {}), 'editing_capabilities': movie.capabilities()}
     prompt, meta = instructions.compose(stage, operation, context, docs,
                            max_chars=store.settings()['max_context_chars'])
-    meta.update(created=time.time(), input_revisions=copy.deepcopy(project['documents']))
+    meta.update(created=time.time(), input_revisions=copy.deepcopy(project['documents']),
+                context_selection={'archive_characters': archive_characters,
+                                   'sent_characters': {name: len(text) for name, text in docs.items()}})
     path = store.folder(project) / 'runs' / (str(time.time_ns()) + '-' + uuid.uuid4().hex[:8] + '.json')
     store.atomic(path, meta)
     return prompt, meta, path
 
 
 def require_research(project):
-    sources = project.get('sources', [])
-    count = len({web.canonical(v['url']) for v in sources})
-    decision = project.get('reference_decision') or {}
-    current = project.get('documents', {}).get(R, {})
-    seed_urls = {web.canonical(v) for v in project.get('references', []) if v.startswith(('http://', 'https://'))}
-    if sources and not any(web.canonical(v['url']) not in seed_urls for v in sources):
-        raise store.Pending('É necessário consultar fontes além das referências fornecidas antes de escrever o roteiro.')
-    if count < 20 and not (decision.get('approved') is True and decision.get('sha256') == current.get('sha256') and decision.get('count') == count):
-        raise ResearchDecision('A pesquisa tem menos de 20 referências. Autorize avançar com a versão atual ou aprofunde a pesquisa.')
+    if not evidence.current(project):
+        raise store.Pending('A pesquisa precisa de revisão automática antes desta etapa. Retome a produção para revisar as evidências.')
 
 
 def ask(project, stage, operation, schema, extra=None):
@@ -226,126 +220,15 @@ def record_footage(project, canonical):
 
 
 def research(project):
-    announce(project, 'Preparando consultas e relendo as instruções de pesquisa.')
-    plan = ask(project, 1, 'Planejar 5 a 8 consultas complementares para Google e YouTube, incluindo fontes primárias, '
-               'perspectivas distintas e acervos. Referências fornecidas não limitam a pesquisa. '
-               'Inclua duas buscas visuais de trechos de vídeos de outros criadores e uma busca de trilha instrumental.',
-               obj({'queries': arr(), 'media_queries': arr()}), {'user_references': project['references'],
-               'already_consulted': [v['url'] for v in project.get('sources', [])], 'round': project.get('research_round', 0)})
-    queries = [q for q in plan.get('queries', []) if isinstance(q, str) and q.strip()][:8]
-    if len(queries) < 3:
-        raise store.Pending('A IA não propôs consultas complementares suficientes. Retome a pesquisa.')
-    seeds = [{'url': value} for value in project['references'] if value.startswith(('http://', 'https://'))]
-    for item in seeds:
-        if media.is_youtube(item['url']):
-            try:
-                url = web.youtube_video(item['url'])
-                _register_media(project, [{'url': url, 'source': url, 'kind': 'video', 'usage': 'unverified'}])
-            except ValueError:
-                pass
-    found = []
-    for query in queries:
-        announce(project, 'Pesquisando na web: ' + query[:140])
-        try:
-            found.extend(google_results(project, query))
-        except store.Pending as error:
-            project.setdefault('research_notes', []).append('Consulta de busca indisponível: ' + query[:300] + '. ' + str(error))
-            store.save(project)
-    try:
-        found.extend(youtube_results(project, queries[0]))
-    except Exception:
-        project.setdefault('research_notes', []).append('A busca YouTube não respondeu nesta execução. Outras fontes foram pesquisadas.')
-    for query in plan.get('media_queries', [])[:3]:
-        if isinstance(query, str):
-            try:
-                _register_media(project, google_results(project, query, images=True))
-            except store.Pending as error:
-                project.setdefault('research_notes', []).append('Consulta de mídia indisponível: ' + query[:300] + '. ' + str(error))
-                store.save(project)
-    visual_queries = [q for q in plan.get('media_queries', []) if isinstance(q, str) and q.strip()][:2] or queries[1:3]
-    for query in visual_queries:
-        announce(project, 'Procurando trechos de outros criadores no YouTube: ' + query[:120])
-        youtube_results(project, query)
-    sources = project.setdefault('sources', [])
-    candidates = research_candidates(seeds, found)
-    seed_urls = {web.canonical(v['url']) for v in seeds}
-    known = {web.canonical(v['url']) for v in sources}
-    hashes = {v.get('content_hash') for v in sources}
-    attempted = set()
-    for candidate in candidates[:100]:
-        check(project)
-        try:
-            url = web.canonical(candidate['url'])
-            if url in known or url in attempted:
-                continue
-            attempted.add(url)
-            announce(project, f'Consultando fontes: {len(sources)} referências válidas até agora.')
-            source = web.read_source(url)
-            if source['content_hash'] in hashes:
-                continue
-            original = source.pop('text')
-            raw_name = f"sources/{source['content_hash']}.txt"
-            raw_path = store.artifact(project, raw_name)
-            raw_path.parent.mkdir(parents=True, exist_ok=True)
-            raw_path.write_text(original, encoding='utf-8')
-            source.update(consulted=time.time(), raw_path=raw_name, available_characters=len(original),
-                          read_characters=min(len(original), 24000), origin='user' if url in seed_urls else 'discovered')
-            if len(original) > 24000:
-                source['access'] = 'partial_' + source['access']
-            result = ask(project, 1, 'Resumir somente o conteúdo de fato recebido desta fonte. Avaliar relevância, '
-                        'registrar fatos aproveitáveis e limitações, sem inventar o restante da página ou do vídeo.',
-                        obj({'relevant': BOOL, 'summary': STR, 'facts': arr(), 'limitations': STR}),
-                        {'source': source, 'consulted_content': original[:24000]})
-            if result.get('relevant') is not True or not isinstance(result.get('summary'), str) or not result['summary'].strip() or not result.get('facts'):
-                continue
-            if not isinstance(result.get('facts'), list) or any(not isinstance(v, str) for v in result['facts']):
-                continue
-            source.update({k: result[k] for k in ('relevant', 'summary', 'facts', 'limitations') if k in result})
-            source['id'] = f'REF-{len(sources)+1:03d}'
-            sources.append(source)
-            known.add(url)
-            hashes.add(source['content_hash'])
-            _register_media(project, source.get('images', []))
-            if media.is_youtube(url):
-                _register_media(project, [{'url': url, 'source': url, 'description': source['title'],
-                                          'kind': 'video', 'usage': source.get('license', 'unverified')}])
-            project['source_count'] = len(sources)
-            store.save(project)
-        except (store.Pending, Cancelled, ai.AIError):
-            raise
-        except Exception:
-            project.setdefault('research_notes', []).append('Fonte não consultada: ' + str(candidate.get('url', ''))[:300])
-        if len(sources) >= 24 and any(web.canonical(v['url']) not in seed_urls for v in sources):
-            break
-    if not sources:
-        raise store.Pending('Nenhuma fonte pôde ser consultada. Confira o serviço de pesquisa e aprofunde a busca.')
-    synthesized = ask(project, 1, 'Produzir a síntese documental completa usando somente as fontes consultadas abaixo. '
-                      'Citar IDs REF, destacar divergências e lacunas. Não acrescentar referências nem dados externos.',
-                      obj({'document': STR}), {'consulted_sources': sources, 'media_catalog': project.get('media_catalog', []),
-                                               'notes': project.get('research_notes', [])})
-    ledger = '\n\n'.join(f"### {v['id']} — {v['title']}\nURL: {v['url']}\nAutor: {v.get('author','')}\n"
-                          f"Acesso: {v['access']}; caracteres consultados: {v['read_characters']}/{v['available_characters']}\n"
-                          f"Resumo: {v['summary']}\nFatos: " + '\n'.join('- ' + str(f) for f in v['facts']) +
-                          f"\nLimitações: {v.get('limitations','')}" for v in sources)
-    briefing = {'theme': project['theme'], 'duration': project['duration'], 'aspect': '9:16',
-                'platform': project['platform'], 'brief': project.get('brief', ''), 'preferences': project['memory']}
-    doc = f"# Pesquisa — {project['theme']}\n\nFormato: 9:16\nReferências válidas: {len(sources)}\n\n" + synthesized['document'] + '\n\n## Registro das fontes consultadas\n\n' + ledger
-    store.document(project, R, _json_doc(doc, {'briefing': briefing, 'references': sources, 'media': project.get('media_catalog', []),
-                                            'allow_fewer': project.get('allow_fewer', False)}))
-    project['source_count'] = len(sources)
-    if len(sources) < 20:
-        project.update(status='waiting_references', message=f'Foram consultadas {len(sources)} referências válidas. Avançar com elas ou aprofundar a pesquisa?')
-    elif not any(web.canonical(v['url']) not in seed_urls for v in sources):
-        project.update(status='pending', message='A pesquisa ainda não conseguiu consultar fontes além das referências fornecidas. Retome para ampliar a busca.')
-    else:
-        project.update(stage=2, status='running')
-    store.save(project)
+    evidence.research(project)
 
 
 def script(project):
     announce(project, 'Montando o roteiro audiovisual vertical a partir da pesquisa documentada.')
     result = ask(project, 2, 'Escrever roteiro completo, documento detalhado e cenas executáveis. '
-                 'Usar exclusivamente a pesquisa como base factual. Cada cena exige referências existentes. '
+                 'Usar exclusivamente as afirmações da revisão automática como base factual. '
+                 'Não usar afirmações omitidas; apresentar as uncertain como incertezas, nunca como fatos confirmados. '
+                 'Cada cena exige referências existentes nas afirmações utilizáveis. '
                  'Seguir editing_capabilities: motion none, zoom_in, zoom_out, pan_left, pan_right, ken_burns_v1; '
                  'transition cut, fade, crossfade ou slide_left; fit cover ou contain. '
                  'template_id title_pop_v1, lower_third_v1, cta_v1 ou comparison_v1. '
@@ -360,7 +243,8 @@ def script(project):
     scenes = result.get('scenes')
     if not isinstance(scenes, list) or not 1 <= len(scenes) <= 300:
         raise store.Pending('O roteiro não trouxe cenas válidas. Retome a etapa.')
-    refs = {v['id'] for v in project['sources']}
+    refs = {item['reference'] for claim in project.get('research_review', {}).get('claims', [])
+            if claim['status'] != 'omit' for item in claim['evidence']}
     for index, scene in enumerate(scenes, 1):
         scene['id'] = f'CENA-{index:03d}'
         if not scene.get('references') or not set(scene['references']).issubset(refs):
@@ -375,6 +259,7 @@ def script(project):
     project['script_fingerprint'] = instructions.digest(json.dumps(result, ensure_ascii=False, sort_keys=True))
     store.document(project, S, _json_doc('# Roteiro audiovisual\n\nFormato: 9:16; final: 1080×1920, 30 fps. Tempos estimados.\n\n' + result['document'],
                                       {'aspect': '9:16', 'scenes': scenes, 'tracks': result.get('tracks', [])}))
+    project['script_research_fingerprint'] = project['research_review_fingerprint']
     project.update(stage=3, status='running')
     store.save(project)
 
@@ -794,6 +679,14 @@ def run(cid, pid, *, niche=False):
         while project['status'] == 'running':
             check(project)
             stage = project['stage']
+            if stage >= 2 and not evidence.current(project):
+                evidence.research(project, advance=False)
+            if stage >= 3 and project.get('script_research_fingerprint') != project.get('research_review_fingerprint'):
+                # This binding also survives a stop between evidence review and script rebuilding.
+                invalidate(project, 2)
+                project.update(stage=2, status='running')
+                store.save(project)
+                continue
             snapshot(project, stage, 'Iniciar ou retomar a etapa com seus documentos obrigatórios.')
             began, cpu = time.perf_counter(), time.process_time()
             {1: research, 2: script, 3: narration, 4: pilot, 5: finalize}[stage](project)
@@ -804,7 +697,7 @@ def run(cid, pid, *, niche=False):
         project.update(status='cancelled', message='Execução interrompida. Os arquivos já produzidos foram preservados.')
         store.save(project)
     except Exception as error:
-        status = 'waiting_references' if isinstance(error, ResearchDecision) else 'pending' if isinstance(error, (store.Pending, ValueError)) else 'error'
+        status = 'pending' if isinstance(error, (store.Pending, ValueError)) else 'error'
         project.update(status=status, message=_redact(str(error)))
         store.save(project)
     finally:
@@ -816,7 +709,7 @@ def enqueue(cid, pid, *, niche=False):
         project = store.get(cid, pid)
         if key(project) in _active:
             raise ValueError('Este projeto já está na fila ou em execução.')
-        if project['status'] in ('waiting_feedback', 'waiting_clarification', 'waiting_references', 'waiting_narration', 'waiting_captions', 'done') and not niche and not project.get('pending_operation'):
+        if project['status'] in ('waiting_feedback', 'waiting_clarification', 'waiting_narration', 'waiting_captions', 'done') and not niche and not project.get('pending_operation'):
             raise ValueError('Responda à decisão pendente antes de continuar.')
         _check_slots()
         project['pending_operation'] = ({'id': uuid.uuid4().hex, 'kind': 'niche'} if niche else
@@ -856,7 +749,7 @@ def _execute_request(cid, pid):
             store.save(project)
         run(cid, pid, niche=operation['kind'] == 'niche')
         project = store.get(cid, pid)
-        if project['status'] in ('waiting_niche', 'waiting_feedback', 'waiting_clarification', 'waiting_references', 'waiting_narration', 'waiting_captions', 'done'):
+        if project['status'] in ('waiting_niche', 'waiting_feedback', 'waiting_clarification', 'waiting_narration', 'waiting_captions', 'done'):
             project.pop('pending_operation', None)
             store.save(project)
     except Cancelled:

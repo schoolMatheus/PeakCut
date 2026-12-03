@@ -14,6 +14,7 @@ os.environ['DATABASE_URL'] = ''
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from studio import config, ctx, creators
 from studio import creation_prompts as prompts, creation_store as store
+from creation_fixtures import coverage, bind_review
 
 
 class Instructions(unittest.TestCase):
@@ -233,6 +234,7 @@ class Storage(unittest.TestCase):
         plan = {'document': 'Direction', 'lines': [
             {'id': 'FALA-001', 'scene_id': 'CENA-001', 'text': 'First', 'direction': 'Calm', 'pause_after': 0},
             {'id': 'FALA-002', 'scene_id': 'CENA-002', 'text': 'Second', 'direction': 'Calm', 'pause_after': 0}]}
+        bind_review(p)
         calls, directions = [], []
         def speech(settings, text, direction, path):
             calls.append(text);directions.append(direction)
@@ -304,7 +306,7 @@ class Storage(unittest.TestCase):
               'access':'page_text','images':[],'content_hash':'real-hash'}
         answers=[{'queries':['one','two','three'],'media_queries':[]},
                  {'relevant':True,'summary':'Summary','facts':['Fact'],'limitations':'Limited',
-                  'url':'http://127.0.0.1/forged','author':'Forged','content_hash':'forged'}, {'document':'Research'}]
+                  'url':'http://127.0.0.1/forged','author':'Forged','content_hash':'forged'}, coverage()]
         with patch.object(creation,'ask',side_effect=answers), patch.object(creation.web,'search_google',return_value=[{'url':page['url']}]), \
              patch.object(creation.web,'search_youtube',return_value=[]), patch.object(creation.web,'read_source',return_value=page):
             creation.research(p)
@@ -312,17 +314,17 @@ class Storage(unittest.TestCase):
         self.assertEqual(p['sources'][0]['author'],'Real author')
         self.assertEqual(p['sources'][0]['content_hash'],'real-hash')
 
-    def test_partial_research_and_ambiguous_feedback_wait_for_user(self):
+    def test_partial_research_advances_automatically_but_ambiguous_feedback_waits(self):
         from studio import creation
         p = store.create(self.creator, {'theme': 'Topic'})
         p['sources'] = [{'url': 'https://example.com/one', 'id': 'REF-001', 'title': 'One', 'access': 'page_text',
                          'summary': 'Verified', 'facts': ['Fact'], 'read_characters': 100, 'available_characters': 100,
                          'content_hash': 'unique'}]
-        with patch.object(creation, 'ask', side_effect=[{'queries': ['a', 'b', 'c'], 'media_queries': []}, {'document': 'Partial research'}]), \
+        with patch.object(creation, 'ask', return_value=coverage()), \
              patch.object(creation.web, 'search_google', return_value=[]), patch.object(creation.web, 'search_youtube', return_value=[]):
             creation.research(p)
-        self.assertEqual(p['status'], 'waiting_references')
-        self.assertEqual(p['stage'], 1)
+        self.assertEqual(p['status'], 'running')
+        self.assertEqual(p['stage'], 2)
         self.assertIn(creation.R, p['documents'])
         p.update(status='waiting_feedback', timeline={'aspect': '9:16'}, revision=2)
         with patch.object(creation, 'ask', return_value={'needs_clarification': True, 'questions': ['Qual trecho?', 'Qual resultado?'], 'changes': '', 'restart_stage': 4}):
@@ -339,7 +341,7 @@ class Storage(unittest.TestCase):
                 return {'queries': ['first', 'timeout', 'last'], 'media_queries': []}
             if operation.startswith('Resumir'):
                 return {'relevant': True, 'summary': 'Verified source', 'facts': ['Grounded fact'], 'limitations': ''}
-            return {'document': 'Documented research'}
+            return coverage(text='Grounded fact')
         def search(query, settings, **kwargs):
             if query == 'timeout':
                 raise store.Pending('Não foi possível conectar ao serviço de pesquisa Google.')
@@ -350,7 +352,7 @@ class Storage(unittest.TestCase):
              patch.object(creation.web, 'search_youtube', return_value=[]), patch.object(creation.web, 'read_source', return_value=page):
             creation.research(p)
         self.assertEqual(p['source_count'], 1)
-        self.assertEqual(p['status'], 'waiting_references')
+        self.assertEqual(p['status'], 'running')
         self.assertIn(creation.R, p['documents'])
         self.assertTrue(any('timeout' in note for note in p['research_notes']))
 
@@ -404,8 +406,10 @@ class Workflow(unittest.TestCase):
             if prompts.FILES[3] in prompt:
                 return {'document': 'Tom sereno, pausa breve.', 'lines': [{'id': 'FALA-001', 'scene_id': 'CENA-001',
                     'text': 'Uma explicação.', 'direction': 'Sereno', 'pause_after': .1}]}, 5, 5
-            if 'Planejar 5 a 8 consultas' in prompt:
+            if 'Planejar até cinco consultas' in prompt:
                 return {'queries': ['science', 'primary', 'history'], 'media_queries': []}, 5, 5
+            if 'Revisar cobertura' in prompt:
+                return coverage(text='Fato documentado.'), 5, 5
             if 'Resumir somente' in prompt:
                 return {'relevant': True, 'summary': 'Evidência consultada', 'facts': ['Fato documentado.'], 'limitations': 'Consulta textual.'}, 5, 5
             return {'document': 'Síntese fundamentada nas referências consultadas.'}, 5, 5
@@ -452,7 +456,7 @@ class Workflow(unittest.TestCase):
                 creation.run(cid, p['id'])
                 p = store.get(cid, p['id'])
                 self.assertEqual(p['status'], 'waiting_feedback', p.get('message'))
-                self.assertEqual(p['source_count'], 20)
+                self.assertEqual(p['source_count'], 8)
                 self.assertNotIn('final', p['artifacts'])
                 with self.assertRaises(ValueError):
                     creation.approve(p, p['revision'] - 1)

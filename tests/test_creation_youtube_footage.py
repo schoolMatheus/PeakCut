@@ -11,6 +11,8 @@ os.environ.update(PEAKCUT_DATA=tempfile.mkdtemp(prefix='pc-footage-'), DATABASE_
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from studio import config, ctx, creators, creation, creation_store as store, creation_timeline, tools
 
+from creation_fixtures import coverage, bind_review
+
 VIDEO = 'https://www.youtube.com/watch?v=abcdefghijk'
 
 
@@ -47,7 +49,7 @@ class Footage(unittest.TestCase):
                 return {'queries': ['clouds', 'atmosphere', 'light'], 'media_queries': ['cloud timelapse']}
             if operation.startswith('Resumir'):
                 return {'relevant': True, 'summary': 'One factual source', 'facts': ['A documented fact.'], 'limitations': ''}
-            return {'document': '# Research'}
+            return coverage()
         def source(url):
             if 'youtube.com' in url: raise ValueError('No public transcript')
             return {'url': url, 'title': 'Research', 'text': 'Documented evidence', 'content_hash': 'research', 'images': [], 'access': 'page_text'}
@@ -56,7 +58,7 @@ class Footage(unittest.TestCase):
              patch.object(creation.web, 'read_source', side_effect=source):
             creation.research(self.p)
         self.assertEqual(len(self.p['sources']), 1)
-        self.assertEqual(self.p['status'], 'waiting_references')
+        self.assertEqual(self.p['status'], 'running')
         self.assertEqual(self.p['media_catalog'][0]['url'], VIDEO)
         self.assertIn('cloud timelapse', [call.args[0] for call in search.call_args_list])
 
@@ -100,6 +102,7 @@ class Footage(unittest.TestCase):
                                    'path': 'assets/source.mp4', 'kind': 'video', 'usage': 'unverified'}]
         self.p['sources'] = [{'id': f'REF-{i}', 'url': f'https://example.com/{i}'} for i in range(20)]
         for doc in (creation.R, creation.S, creation.N, creation.I): store.document(self.p, doc, '# Base document')
+        bind_review(self.p)
         timeline = {'aspect': '9:16', 'scenes': [{'id': 'CENA-001', 'media': 'assets/source.mp4', 'start': 1.5, 'duration': 1.2}], 'tracks': []}
         canonical = creation_timeline.validate(timeline, store.folder(self.p))
         before = json.dumps(canonical, sort_keys=True)

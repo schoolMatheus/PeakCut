@@ -53,7 +53,8 @@ def main() -> int:
         else:
             print("The test server did not start.")
             return 1
-        runs = [("creation prompts, documents and workflow", ["tests/test_creation.py"]),
+        runs = [("creation research coverage and compact context", ["tests/test_creation_research_context.py"]),
+                ("creation prompts, documents and workflow", ["tests/test_creation.py"]),
                 ("creation recorded progress", ["tests/test_creation_progress.py"]),
                 ("creation search services and separate credentials", ["tests/test_creation_search_providers.py"]),
                 ("creation YouTube footage discovery and source intervals", ["tests/test_creation_youtube_footage.py"]),
@@ -67,6 +68,7 @@ def main() -> int:
                 ("creation Gemini narration", ["tests/test_creation_gemini_tts.py"]),
                 ("creation Gemini settings", ["tests/test_creation_gemini_settings.py"]),
                 ("creation vertical rendering", ["tests/test_creation_render.py"]),
+                ("creation permanent project deletion", ["tests/test_creation_project_delete.py"]),
                 ("creation accounts and API", ["tests/test_creation_api.py"]),
                 ("permissions", ["tests/test_permissions.py", BASE, str(ROOT), sys.executable]),
                 ("abuse and limits", ["tests/test_abuse.py", BASE, str(ROOT)]),

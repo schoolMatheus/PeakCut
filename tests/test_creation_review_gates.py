@@ -13,6 +13,8 @@ os.environ.update(PEAKCUT_DATA=tempfile.mkdtemp(prefix='pc-gates-'),DATABASE_URL
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from studio import config,ctx,creators,creation,creation_store as store,creation_previews as previews
 
+from creation_fixtures import bind_review
+
 class Gates(unittest.TestCase):
     def setUp(self):
         config._kept.clear()
@@ -33,6 +35,7 @@ class Gates(unittest.TestCase):
                  narration={'document':'Voice directions','lines':[{'id':'FALA-001','scene_id':'CENA-001','text':'O céu é azul.',
                                                                   'direction':'Tom curioso','pause_after':.1}]})
         for name in (creation.R,creation.S,creation.N):store.document(p,name,'# '+name)
+        bind_review(p)
         return p
 
     def synth(self,settings,text,direction,path):

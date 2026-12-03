@@ -3,6 +3,7 @@ import copy
 import json
 import math
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -74,8 +75,10 @@ def artifact(project, name):
     return path
 
 
-def save(project):
+def save(project, *, creating=False):
     with LOCK:
+        if not creating and not (folder(project) / 'project.json').is_file():
+            raise FileNotFoundError('Projeto não encontrado nesta conta.')
         project['updated'] = time.time()
         atomic(folder(project) / 'project.json', project)
     ctx.bump()
@@ -87,6 +90,47 @@ def get(cid, pid):
     if not isinstance(project, dict) or project.get('user') != ctx.uid() or project.get('creator') != cid or project.get('id') != pid:
         raise FileNotFoundError('Projeto não encontrado nesta conta.')
     return project
+
+
+def delete_project(project, confirm):
+    """Remove only this project's folder. The caller holds the worker lock."""
+    if not isinstance(confirm, str) or confirm != project['id']:
+        raise ValueError('Confirme a exclusão permanente deste projeto.')
+    current = get(project['creator'], project['id'])
+    owner = config.user_dir(ctx.uid()).resolve()
+    channel = creators.root(current['creator']).resolve()
+    parent = channel / 'creation' / 'projects'
+    target = folder(current).resolve()
+    if (channel == owner or not channel.is_relative_to(owner) or parent.resolve() != parent or
+            target != parent / current['id'] or target.parent != parent):
+        raise ValueError('A exclusão precisa ficar dentro da pasta deste projeto.')
+    try:
+        shutil.rmtree(target)
+    except OSError:
+        # Keep a failed deletion visible so the user can close open files and retry.
+        if target.exists():
+            atomic(target / 'project.json', current)
+        ctx.bump()
+        raise
+    # Voice recipes survive deletion; detach only their old audio sample links.
+    for creator in creators.all_creators():
+        try:
+            path = channel_dir(creator['id']) / 'memory.json'
+            saved = read(path)
+            changed = False
+            if not saved:
+                continue
+            for voice in saved.get('voices', []):
+                sample = voice.get('sample') or {}
+                if sample.get('creator') == current['creator'] and sample.get('project') == current['id']:
+                    voice.pop('sample', None)
+                    changed = True
+            if changed:
+                atomic(path, saved)
+        except (OSError, Pending):
+            # A failed metadata write cannot undo deletion. Existing favorites are repaired when saved.
+            continue
+    ctx.bump()
 
 
 def create(cid, body):
@@ -125,7 +169,7 @@ def create(cid, body):
                'caption_style': style, 'review_narration': body.get('review_narration', defaults.get('review_narration', True)),
                'review_captions': body.get('review_captions', defaults.get('review_captions', True))}
     folder(project).mkdir(parents=True, exist_ok=False)
-    return save(project)
+    return save(project, creating=True)
 
 
 def list_projects(cid=None):
@@ -195,6 +239,8 @@ def document(project, name, text):
     if not DOC.fullmatch(name) or not isinstance(text, str) or not text.strip():
         raise ValueError('O documento gerado está vazio ou tem nome inválido.')
     with LOCK:
+        if not (folder(project) / 'project.json').is_file():
+            raise FileNotFoundError('Projeto não encontrado nesta conta.')
         directory = artifact(project, f'documents/{name[:-3]}/placeholder.md').parent
         existing = [int(p.stem[1:]) for p in directory.glob('r*.md') if re.fullmatch(r'r\d+', p.stem)]
         revision = max(existing + [project.setdefault('document_versions', {}).get(name, 0)]) + 1
@@ -280,11 +326,18 @@ def save_memory(cid, body):
                             sample = item['sample']
                             if not isinstance(sample, dict):
                                 raise ValueError('Amostra da voz inválida.')
-                            source_project = get(str(sample.get('creator', '')), str(sample.get('project', '')))
-                            path = artifact(source_project, sample.get('audio', ''))
-                            if not path.is_file() or path.suffix not in ('.wav', '.mp3'):
-                                raise ValueError('A amostra da voz não está disponível.')
-                            entry['sample'] = {k: sample[k] for k in ('creator', 'project', 'audio', 'sha256')}
+                            known = any(v.get('id') == item.get('id') and v.get('sample') == sample for v in old.get('voices', []))
+                            try:
+                                source_project = get(str(sample.get('creator', '')), str(sample.get('project', '')))
+                            except FileNotFoundError:
+                                if not known:
+                                    raise
+                            else:
+                                path = artifact(source_project, sample.get('audio', ''))
+                                if path.suffix not in ('.wav', '.mp3') or (not path.is_file() and not known):
+                                    raise ValueError('A amostra da voz não está disponível.')
+                                if path.is_file():
+                                    entry['sample'] = {k: sample[k] for k in ('creator', 'project', 'audio', 'sha256')}
                         if len(json.dumps(entry, ensure_ascii=False)) > 1000000:
                             raise ValueError('A receita da voz excede o tamanho permitido.')
                     else:

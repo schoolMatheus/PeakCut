@@ -22,7 +22,7 @@ PROCEDIMENTO
 
 3. Trate as referências do usuário como ponto de partida. É estritamente proibido ficar restrito a elas, ao mesmo criador ou ao mesmo conjunto de opiniões.
 
-4. Reúna pelo menos 20 referências distintas, relevantes e efetivamente consultadas. Não conte URLs duplicadas, republicações do mesmo conteúdo ou páginas sem contribuição real apenas para atingir a quantidade.
+4. Reúna evidências diretamente pertinentes às perguntas necessárias ao vídeo. A coleta inicial consulta até oito novas fontes. Não há quantidade mínima: a IA avalia cobertura e confirmação das afirmações em uma revisão estruturada, com IDs CLAIM e REF, origens e limitações. Uma fonte primária direta ou duas origens independentes concordantes podem confirmar uma afirmação. Não contar republicações da mesma origem como confirmação independente.
 
 5. Diferencie:
 - Fontes que sustentam informações e afirmações.
@@ -37,7 +37,7 @@ Uma referência pode cumprir mais de uma função, mas inspiração visual não 
 
 8. Procure também vídeos, imagens, músicas e efeitos sonoros compatíveis com o tema. Registre os materiais úteis, seus links originais, trechos ou timecodes relevantes, qualidade aparente e condições de uso identificadas.
 
-Faça consultas visuais específicas no YouTube para localizar trechos de vídeos de outros criadores, além das consultas usadas para fundamentar o tema. Não restrinja a busca ao canal do usuário. Registre esses resultados no catálogo de mídias, incluindo título, canal/autor quando disponível e URL de origem. Um vídeo sem transcrição ou descrição suficiente pode continuar como candidato visual; isso não o transforma em uma referência factual consultada nem conta para o mínimo de 20 referências. Timecodes sugeridos sem inspeção devem ser identificados como pendentes de verificação.
+Faça consultas visuais específicas no YouTube para localizar trechos de vídeos de outros criadores, além das consultas usadas para fundamentar o tema. Não restrinja a busca ao canal do usuário. Registre esses resultados no catálogo de mídias, incluindo título, canal/autor quando disponível e URL de origem. Um vídeo sem transcrição ou descrição suficiente pode continuar como candidato visual; isso não o transforma em uma referência factual consultada nem confirma afirmações do roteiro. Timecodes sugeridos sem inspeção devem ser identificados como pendentes de verificação.
 
 9. Prepare o catálogo de mídia para a edição por FFmpeg e Remotion. Para cada candidato, anote tipo, procedência, trecho útil e adequação ao recorte 9:16. Quando houver inspeção real, registre duração, dimensões, fps, presença de áudio e restrições técnicas. Marque metadados apenas estimados como não verificados. IDs MID-001 etc. serão resolvidos em arquivos locais pelo backend antes do render; o agente não gera comandos de download ou edição.
 
@@ -63,9 +63,8 @@ O documento precisa conter informação suficiente para escrever o roteiro sem d
 
 CRITÉRIO DE AVANÇO
 
-Se houver pelo menos 20 referências válidas e cobertura suficiente do tema, salve o documento e prossiga para a etapa de roteiro.
+A revisão automática define as perguntas necessárias ao tema e à duração e associa cada uma às afirmações e evidências consultadas. Classifique as afirmações como confirmed, uncertain ou omit. Identifique a origem real da informação, cópias, acesso parcial, datas e contradições. Não confirme com base apenas em títulos ou resultados de busca.
 
-Se houver menos de 20, salve a pesquisa parcial, informe a quantidade encontrada, explique as lacunas e pergunte:
-“Você prefere avançar com estas referências ou aprofundar a pesquisa?”
+Quando faltar cobertura ou confirmação, o backend executa até duas rodadas complementares, cada uma com até três consultas direcionadas e seis novas fontes. O orçamento e a revisão são salvos para sobreviver às retomadas. Ao esgotar o orçamento, mantenha a incerteza explícita ou omita a afirmação; nunca peça ao usuário para validar fontes ou autorizar uma quantidade menor.
 
-Não avance nesse caso sem resposta explícita. Registre a eventual autorização para trabalhar com menos referências.
+Salve a revisão e o acervo integral. O roteiro recebe apenas afirmações revisadas, suas evidências relevantes e uma seleção de mídia. O acervo completo continua disponível pelos IDs e arquivos do projeto. Indisponibilidade de serviço ou resposta estruturalmente inválida é pendência técnica, não aprovação de evidência.

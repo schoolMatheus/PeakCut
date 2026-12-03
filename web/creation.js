@@ -10,7 +10,9 @@ window.PeakCutCreation = (() => {
   const base = () => `/api/creation/projects/${encodeURIComponent(C.cid)}/${encodeURIComponent(C.pid)}`;
   const file = (name, download=false) => base() + "/files/" + name.split("/").map(encodeURIComponent).join("/") + (download ? "?download=1" : "");
   const button = (action, text, extra="", primary=false) => `<button type="button" class="btn ${primary ? "primary" : ""}" data-create="${action}" ${extra}>${esc(text)}</button>`;
-  const labels = {waiting_niche:"Confirmação do nicho", ready:"Pronto para continuar", queued:"Na fila", running:"Em produção", waiting_references:"Decisão sobre a pesquisa", waiting_narration:"Revisão da narração", waiting_captions:"Revisão das legendas",waiting_feedback:"Revisão do piloto", waiting_clarification:"Esclarecimento necessário", pending:"Aguardando ajuste ou configuração", error:"Execução interrompida", cancelled:"Interrompido", cancelling:"Interrompendo", interrupted:"Pronto para retomar", done:"Concluído"};
+  const projectBusy = p => ['queued','running','cancelling'].includes(p.status);
+  const deleteButton = p => `<button type="button" class="btn sm danger creation-delete" data-create="delete-project" data-cid="${esc(p.creator)}" data-pid="${esc(p.id)}" ${projectBusy(p)?'disabled title="Interrompa a produção antes de excluir"':''} aria-label="Excluir projeto ${esc(p.theme)}">Excluir projeto</button>`;
+  const labels = {waiting_niche:"Confirmação do nicho", ready:"Pronto para continuar", queued:"Na fila", running:"Em produção", waiting_references:"Revisão automática da pesquisa", waiting_narration:"Revisão da narração", waiting_captions:"Revisão das legendas",waiting_feedback:"Revisão do piloto", waiting_clarification:"Esclarecimento necessário", pending:"Aguardando ajuste ou configuração", error:"Execução interrompida", cancelled:"Interrompido", cancelling:"Interrompendo", interrupted:"Pronto para retomar", done:"Concluído"};
 
   const recipeOnly=value=>Object.fromEntries(voiceFields.filter(k=>value?.[k]!==undefined).map(k=>[k,value[k]]));
   const favoriteRecipe=value=>recipeOnly(value?.voice_config||value);
@@ -99,7 +101,7 @@ window.PeakCutCreation = (() => {
 
   function drawProgress() {
     const target=document.querySelector('#creation-progress');if(!target)return;
-    target.hidden=C.section==='setup';
+    target.hidden=C.section==='setup'||(C.section==='projects'&&!C.pid);
     const p=C.section==='new'?null:C.project;
     const fallback=p?(p.status==='done'?100:['waiting_feedback','waiting_clarification'].includes(p.status)?80:Math.max(0,Math.min(80,((p.stage||1)-1)*20))):0;
     const percent=Math.max(0,Math.min(100,Math.round(Number(p?.progress?.percent??fallback)||0)));
@@ -126,8 +128,16 @@ window.PeakCutCreation = (() => {
     drawMemory(); drawServices(); drawList(); applyProfileDefaults(); drawCreationChoices(); drawProfile();
     if(C.setupOpenedFor!==cid){C.setupOpenedFor=cid;if(C.memory?.creation_profile?.completed===false)setSection('setup');}
     if (pid) { C.project=project; drawProject(); }
-    else document.querySelector("#creation-project").innerHTML = `<p class="help">Escolha um projeto para revisar ou informe um novo tema acima.</p>`;
+    else document.querySelector("#creation-project").innerHTML = "";
     drawProgress();
+  }
+
+  function showProjects() {
+    C.loadEpoch++;
+    C.pid="";C.project=null;C.projectStamp="";C.listStamp="";
+    document.querySelector('#creation-project').innerHTML="";
+    setSection('projects');drawList();
+    return load();
   }
 
   function drawList() {
@@ -137,7 +147,7 @@ window.PeakCutCreation = (() => {
     target.hidden=!!C.pid&&!options.length;
     if(target.hidden){target.innerHTML="";return;}
     const heading=C.pid?'Outros projetos':'Seus projetos';
-    target.innerHTML=`<h2>${heading}</h2>`+(options.length ? `<ul class="creation-projects">${options.map(p=>`<li><button type="button" data-create="select" data-cid="${esc(p.creator)}" data-pid="${esc(p.id)}"><b>${esc(p.theme)}</b><span>${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5</span></button></li>`).join("")}</ul>` : `<p class="help">Seus vídeos em produção aparecerão aqui.</p>`);
+    target.innerHTML=`<h2>${heading}</h2>`+(options.length ? `<ul class="creation-projects">${options.map(p=>`<li><button type="button" data-create="select" data-cid="${esc(p.creator)}" data-pid="${esc(p.id)}"><b>${esc(p.theme)}</b><span>${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5</span></button>${deleteButton(p)}</li>`).join("")}</ul>` : `<p class="help">Seus vídeos em produção aparecerão aqui.</p>`);
   }
 
   function applyProfileDefaults(){
@@ -357,12 +367,12 @@ window.PeakCutCreation = (() => {
     const video=p.artifacts?.final||(!reviewing&&p.stage>=4?p.artifacts?.pilot:null);
     let actions="";
     if(p.status==="waiting_niche") actions=`<label class="f">Nicho do canal<input id="creation-niche" value="${esc(p.niche_proposal?.niche||C.memory?.niche||"")}" placeholder="Informe ou corrija o nicho"></label><p class="help">${esc(p.niche_proposal?.reason||p.niche_proposal?.evidence?.message||"Confirme o nicho para iniciar a pesquisa.")}</p>${button("confirm-niche","Confirmar nicho e continuar","",true)} ${button("infer-niche","Analisar canal novamente")}`;
-    else if(p.status==="waiting_references") actions=`<p>Foram consultadas ${p.source_count||0} referências válidas.</p><div class="row">${button("deepen","Aprofundar pesquisa","",true)}${button("advance","Avançar com estas referências")}</div>`;
+    else if(p.status==="waiting_references") actions=`<p>A pesquisa será revisada automaticamente ao retomar.</p><div class="row">${button("run","Retomar produção","",true)}</div>`;
     else if(p.status==='waiting_narration'||p.status==='waiting_captions')actions='';
     else if(active) actions=button("cancel","Interromper execução");
     else if(p.status!=="done") actions=button("run","Retomar etapa","",true);
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
-    target.innerHTML=`<section class="creation-current"><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p><p class="creation-message">${esc(p.message||"")}</p>
+    target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p><p class="creation-message">${esc(p.message||"")}</p>
       ${narrationReview(p)}${captionReview(p)}
       ${video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(video)}"></video><p class="help">${p.artifacts?.final?"Exportação final · 1080×1920":"Piloto completo · 540×960"} · narração sintetizada por IA</p>`:""}
       <div class="creation-controls">${actions}</div>${feedback}
@@ -396,6 +406,21 @@ window.PeakCutCreation = (() => {
   }
 
   async function act(action, element) {
+    if(action==='delete-project'){
+      const cid=C.cid,pid=element.dataset.pid;
+      const project=element.dataset.cid===cid&&C.projects.find(p=>p.id===pid&&p.creator===cid);
+      if(!project)throw Error('Este projeto não pertence ao canal aberto.');
+      if(projectBusy(project))throw Error('Interrompa a produção antes de excluir o projeto.');
+      if(!await ask('Excluir projeto permanentemente?',`Excluir “${project.theme}”? A exclusão é permanente: vídeos, áudios, documentos, referências e demais arquivos deste projeto serão apagados. Esta ação não pode ser desfeita.`, 'Excluir permanentemente',true))return;
+      if(C.cid!==cid)return;
+      await send(`/api/creation/projects/${encodeURIComponent(cid)}/${encodeURIComponent(pid)}`,{confirm:pid},'DELETE');
+      if(C.drafts[cid]?.pid===pid){C.drafts[cid].pid='';C.drafts[cid].section='projects';}
+      if(C.cid!==cid)return;
+      C.projects=C.projects.filter(p=>p.id!==pid);C.listStamp='';
+      if(C.pid===pid)await showProjects();else {drawList();await load();}
+      toast('Projeto excluído permanentemente.','ok');return;
+    }
+    if(action==='back-projects'||(action==='section'&&element.dataset.section==='projects'))return showProjects();
     if(action==="section")return setSection(element.dataset.section);
     if(action==='caption-style'){
       if(!captionStyles.includes(element.dataset.style))throw Error('Estilo de legenda inválido.');

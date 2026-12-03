@@ -65,11 +65,13 @@ class CreationAPI(unittest.TestCase):
                 project.update(status='waiting_references', sources=[{'id':'REF-001','url':'https://example.com/one'}],source_count=1)
                 store.document(project,creation.R,'# Partial research')
                 store.save(project)
-            self.assertEqual(client.post(base+'/decision',json={'action':'restart','stage':2},headers=headers).status_code,400)
+            # A legacy source-count decision now schedules automatic review. It cannot grant evidence approval.
             accepted=client.post(base+'/decision',json={'action':'advance_references'},headers=headers)
             self.assertEqual(accepted.status_code,200,accepted.text)
             with ctx.as_user(auth.local_user().id):
-                creation.require_research(store.get(cid,pid))
+                resumed = store.get(cid,pid)
+                self.assertEqual(resumed['stage'], 1)
+                with self.assertRaises(store.Pending): creation.require_research(resumed)
             with patch.object(server.load,'disk_full',return_value=True):
                 cancelled=client.post(base+'/decision',json={'action':'cancel'},headers=headers)
             self.assertEqual(cancelled.status_code,200,cancelled.text)

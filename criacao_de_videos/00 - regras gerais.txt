@@ -15,7 +15,7 @@ O pedido de execução deve reunir:
 2. Prompt integral da etapa atual, lido desta pasta.
 3. Objetivo específico da operação.
 4. Briefing, nicho confirmado e preferências aplicáveis.
-5. Documentos e arquivos de entrada necessários à etapa.
+5. Seleções relevantes dos documentos e arquivos de entrada necessários à operação. O acervo integral permanece salvo; IDs e hashes associam cada seleção à revisão de origem. Na pesquisa enviar evidências compactas sem catálogo de mídia; no roteiro enviar afirmações revisadas e mídias relevantes; na narração enviar roteiro e direção; na montagem enviar cenas, falas e mídias selecionadas; na finalização enviar revisão e plano aprovados. Não repetir catálogos, créditos ou resumos em todas as chamadas.
 6. Feedback e decisões do usuário, quando aplicáveis.
 
 Registre a versão ou hash dos prompts e das entradas usados. Cópias históricas permitem auditoria, mas a próxima execução deve consultar os arquivos atuais desta pasta novamente.
@@ -44,7 +44,7 @@ Pesquise em toda a web, principalmente YouTube e Google, sem se limitar a eles, 
 
 O Google é um mecanismo de descoberta. Registre a página original dos materiais encontrados. Não invente fontes, conteúdos consultados, permissões, arquivos baixados ou operações executadas.
 
-A pesquisa exige pelo menos 20 referências distintas e relevantes efetivamente consultadas, sem preencher a contagem com duplicatas ou republicações. Quando houver menos de 20, salve a pesquisa parcial e aguarde a decisão explícita de avançar ou aprofundar.
+A pesquisa avança pela cobertura das perguntas e pela confirmação das afirmações, sem quantidade mínima de fontes. A IA revisa automaticamente evidências e origens: uma fonte primária direta ou duas origens independentes concordantes podem confirmar uma afirmação. Republicações da mesma origem não são confirmações independentes. O backend permite até duas rodadas complementares de busca, com até três consultas e seis novas fontes por rodada. Persistindo lacunas, apresentar incerteza ou omitir o ponto; nunca solicitar validação de fontes ao usuário.
 
 CONTRAEXEMPLO — ORIENTAÇÃO INCORRETA, NÃO EXECUTAR:
 
@@ -116,7 +116,7 @@ O roteiro utiliza exclusivamente a pesquisa documentada como base factual. Infor
 
 Preserve os documentos aprovados e registre as revisões. Ao retomar, use as revisões válidas e não repita trabalho já concluído sem necessidade.
 
-Avance quando os requisitos estiverem cumpridos. Aguarde o usuário na confirmação do nicho, na decisão sobre menos de 20 referências, na revisão do piloto e quando faltar esclarecimento ou configuração indispensável.
+Avance quando os requisitos estiverem cumpridos. Aguarde o usuário na confirmação do nicho, na revisão do piloto e quando faltar esclarecimento ou configuração indispensável.
 
 Feedback vago exige perguntas específicas. Pedidos claros independentes podem ser executados. Não interprete silêncio como aprovação.
 
