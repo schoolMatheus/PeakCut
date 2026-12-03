@@ -65,6 +65,7 @@ def main() -> int:
                 ("creation timeline contract and migration", ["tests/test_creation_timeline.py"]),
                 ("creation Remotion worker boundaries", ["tests/test_creation_remotion.py"]),
                 ("creation network and services", ["tests/test_creation_services.py"]),
+                ("creation review with the global AI or a separate service", ["tests/test_creation_global_review.py"]),
                 ("creation Gemini narration", ["tests/test_creation_gemini_tts.py"]),
                 ("creation Gemini settings", ["tests/test_creation_gemini_settings.py"]),
                 ("creation vertical rendering", ["tests/test_creation_render.py"]),

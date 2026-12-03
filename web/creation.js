@@ -15,7 +15,13 @@ window.PeakCutCreation = (() => {
   const labels = {waiting_niche:"Confirmação do nicho", ready:"Pronto para continuar", queued:"Na fila", running:"Em produção", waiting_references:"Revisão automática da pesquisa", waiting_narration:"Revisão da narração", waiting_captions:"Revisão das legendas",waiting_feedback:"Revisão do piloto", waiting_clarification:"Esclarecimento necessário", pending:"Pausado · precisa de atenção", error:"Execução interrompida", cancelled:"Interrompido", cancelling:"Interrompendo", interrupted:"Pronto para retomar", done:"Concluído"};
 
   function reviewSetupPause(p) {
-    return p.status==='pending'&&/Configure a chave e um modelo Gemini/.test(p.message||'');
+    return p.status==='pending'&&/Configure a chave e um modelo Gemini|Configure .*revisão|Configure .*IA global/.test(p.message||'');
+  }
+
+  function missingReviewSettings() {
+    const review=C.settings?.review||{};
+    if((review.provider||'global')==='global')return review.global_ai?.ready===false?['IA global do PeakCut']:[];
+    return [!review.has_key&&'Chave do serviço de revisão',!review.model&&'Modelo de revisão',review.provider==='custom'&&!review.base_url&&'Endereço da API de revisão'].filter(Boolean);
   }
 
   function pauseNotice(p) {
@@ -23,14 +29,12 @@ window.PeakCutCreation = (() => {
     let reason=esc(p.message||'A etapa precisa de um ajuste para continuar.');
     let solution='<p>Resolva o motivo indicado acima e clique em <b>Retomar etapa</b> para continuar a produção.</p>';
     if(reviewSetupPause(p)){
-      const review=C.settings?.review||{},missing=[];
-      if(!review.has_key)missing.push('Chave Gemini para ouvir e revisar áudio e vídeo');
-      if(!review.model)missing.push('Modelo de revisão audiovisual');
-      reason='A revisão automática precisa ouvir a narração e analisar o áudio e o vídeo antes de avançar. Essa revisão usa uma chave Gemini e um modelo próprios, configurados separadamente da voz e da IA de texto.';
+      const review=C.settings?.review||{},missing=missingReviewSettings(),global=(review.provider||'global')==='global';
+      reason=global?'A revisão está configurada para usar a IA global do PeakCut, por assinatura ou chave API. Não é necessário cadastrar uma chave Gemini. A produção aguarda a retomada com essa escolha.':'A revisão usa um serviço separado da IA global. Preencha a configuração desse serviço ou escolha Usar IA global do PeakCut.';
       solution=missing.length?`<p>Falta configurar:</p><ul>${missing.map(name=>`<li>${esc(name)}</li>`).join('')}</ul>
         <ol><li>Abra <b>Pesquisa, voz e revisão</b> pelo botão abaixo.</li><li>Preencha os campos indicados e clique em <b>Salvar serviços</b>.</li><li>Volte a este projeto e clique em <b>Retomar etapa</b>.</li></ol>
-        ${button('configure-review','Configurar revisão de áudio e vídeo','',true)}`:
-        '<p>A chave e o modelo de revisão estão preenchidos. Clique em <b>Retomar etapa</b> para executar a revisão e continuar a produção.</p>';
+        ${global?'<p><a href="/app/settings/ai" data-act="go" data-v="settings" data-tab="ai">Abrir configurações da IA global</a></p>':''}${button('configure-review','Configurar revisão','',true)}`:
+        `<p>Clique em <b>Retomar etapa</b> para executar a revisão com ${global?'a IA global':'o serviço escolhido'} e continuar a produção.</p>${button('configure-review','Alterar IA da revisão')}`;
     }
     return `<section class="creation-pause" role="status" aria-label="Produção pausada"><h3>Por que está pausado</h3><p>${reason}</p><h3>Como resolver</h3>${solution}<p class="help">A produção só continua quando você retomar a etapa.</p></section>`;
   }
@@ -247,6 +251,14 @@ window.PeakCutCreation = (() => {
     }
   }
 
+  function reviewFields(provider) {
+    if(provider==='global')return '<p class="help">A revisão segue o serviço e o modelo das configurações gerais, incluindo assinaturas do Codex e do Claude. Não precisa de uma chave de revisão separada.</p>';
+    const saved=C.settings.review,review=saved.provider===provider?saved:{};
+    return `${provider==='custom'?`<label class="f">Endereço da API de revisão<input id="creation-review-base-url" type="url" value="${esc(review.base_url||'')}" placeholder="https://seu-servico/v1"></label>`:''}
+      <label class="f">Chave ${provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':'do serviço'} para revisão<input id="creation-review-key" type="password" autocomplete="new-password" placeholder="${review.has_key?'Configurada; vazio mantém a chave':'Configure sua chave'}"></label>
+      <label class="f">Modelo de revisão<input id="creation-review-model" value="${esc(review.model||(provider==='openai'?'gpt-4o-mini':''))}" placeholder="Modelo do serviço escolhido"></label>`;
+  }
+
   function drawServices() {
     const target=document.querySelector("#creation-services"), s=C.settings; if(!target||!s)return;
     const providers={serpapi:'SerpAPI',tavily:'Tavily',scrapedo:'Scrape.do'}, selected=s.search.provider||'serpapi';
@@ -263,8 +275,10 @@ window.PeakCutCreation = (() => {
       <label class="f">Estilo de interpretação<textarea id="creation-voice-direction" rows="2">${esc(s.voice.direction||"")}</textarea></label>
       <p class="help">Gemini e modelos compatíveis de OpenAI Speech aceitam direção textual. No Gemini, a velocidade é uma orientação de fala. ElevenLabs usa os controles do modelo; instruções textuais separadas não são aplicadas automaticamente.</p>
       <p id="creation-openai-speech-note" class="help" ${s.voice.provider==='openai'?'':'hidden'}>Os modelos legados da API Speech têm encerramento anunciado para 6 de janeiro de 2027. Use um modelo atualmente compatível com esse endpoint.</p>
-      <label class="f">Chave Gemini para ouvir e revisar áudio e vídeo<input id="creation-review-key" type="password" autocomplete="new-password" placeholder="${s.review.has_key?"Configurada; vazio mantém a chave":"Configure sua chave"}"></label>
-      <label class="f">Modelo de revisão audiovisual<input id="creation-review-model" value="${esc(s.review.model||"")}" placeholder="Modelo Gemini com áudio e vídeo"></label>
+      <label class="f">IA para revisar a narração e o vídeo<select id="creation-review-provider">${Object.entries({global:'Usar IA global do PeakCut (padrão)',gemini:'Gemini · chave separada',openai:'OpenAI · chave separada',custom:'Outro serviço · API compatível com OpenAI'}).map(([key,label])=>`<option value="${key}" ${(s.review.provider||'global')===key?'selected':''}>${label}</option>`).join('')}</select></label>
+      <p class="help">IA global: ${esc(s.review.global_ai?.label||S.status?.ai?.label||'serviço escolhido em Configurações → IA')}${s.review.global_ai?.model?' · '+esc(s.review.global_ai.model):''}.</p>
+      <div id="creation-review-fields" class="creation-review-fields">${reviewFields(s.review.provider||'global')}</div>
+      <p class="help">Gemini analisa o áudio e o vídeo diretamente. Os demais serviços revisam a transcrição real, pausas e medições do áudio; no vídeo, recebem imagens amostradas quando o modelo aceita imagens. Essa revisão não avalia timbre ou entonação. Você pode ouvir e aprovar a prévia da narração.</p>
       <details><summary>Contexto do modelo de texto</summary><label class="f">Limite em caracteres<input id="creation-context" type="number" min="20000" max="2000000" value="${s.max_context_chars}"></label><p class="help">Use um limite compatível com o modelo. Documentos não são cortados silenciosamente.</p></details>
       <button type="submit" class="btn primary">Salvar serviços</button>
       <div class="row">${button("sample","Ouvir amostra")}${button("save-favorite","Salvar voz favorita")}</div><div id="creation-sample"></div>
@@ -341,6 +355,7 @@ window.PeakCutCreation = (() => {
     const key=narrationKey();
     if(C.reviewDrafts[key]===undefined)C.reviewDrafts[key]=recipeText(preview.voice_config||p.voice_config||{});
     return `<section class="creation-review-preview"><h3>Revise a narração antes da montagem</h3><p class="help">Ouça a narração inteira e confira a voz, o ritmo e a pronúncia. A montagem aguarda sua aprovação.</p>${preview.policy==='single_request_v1'?'<p class="help">Uma única requisição, uma só voz e um áudio contínuo para o vídeo inteiro.</p>':''}${audio}
+      ${p.narration_review?.methods?.includes('transcript_and_measurements')?'<p class="help">A revisão automática usou a transcrição e medições do áudio. Timbre e entonação precisam ser conferidos ao ouvir esta prévia.</p>':''}
       <label class="f">Voz favorita<select id="creation-review-favorite">${favoriteOptions('','Configuração desta prévia')}</select></label>
       <details><summary>Configuração desta voz em JSON</summary><label class="f">JSON usado para gerar a voz<textarea id="creation-review-voice-json" rows="8" spellcheck="false">${esc(C.reviewDrafts[key])}</textarea></label><p class="help">A prévia acima foi gerada com a configuração registrada. Depois de alterar a voz ou o JSON, gere uma nova prévia para ouvi-la.</p></details>
       <p class="help" id="creation-voice-review-status" role="status"></p>
@@ -392,7 +407,7 @@ window.PeakCutCreation = (() => {
     else if(p.status==="waiting_references") actions=`<p>A pesquisa será revisada automaticamente ao retomar.</p><div class="row">${button("run","Retomar produção","",true)}</div>`;
     else if(p.status==='waiting_narration'||p.status==='waiting_captions')actions='';
     else if(active) actions=button("cancel","Interromper execução");
-    else if(p.status!=="done") actions=button("run","Retomar etapa",reviewSetupPause(p)&&(!C.settings?.review?.has_key||!C.settings?.review?.model)?'disabled title="Configure a chave Gemini e o modelo de revisão antes de retomar"':'',true);
+    else if(p.status!=="done") actions=button("run","Retomar etapa",reviewSetupPause(p)&&missingReviewSettings().length?'disabled title="Confira a IA escolhida para a revisão antes de retomar"':'',true);
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
     target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):`<p class="creation-message">${esc(p.message||"")}</p>`}
       ${narrationReview(p)}${captionReview(p)}
@@ -407,8 +422,14 @@ window.PeakCutCreation = (() => {
 
   async function saveServices() {
     const value=id=>document.querySelector(id)?.value||"";
-    const body={search:{provider:value('#creation-search-provider')||C.settings.search.provider||'serpapi'},voice:{provider:value("#creation-voice-provider"),model:value("#creation-voice-model"),voice:value("#creation-voice-id"),speed:Number(value("#creation-voice-speed")),direction:value("#creation-voice-direction")},review:{model:value("#creation-review-model")},max_context_chars:Number(value("#creation-context"))};
-    for(const [section,id] of [["search","#creation-search-key"],["review","#creation-review-key"]]) if(value(id))body[section].key=value(id);
+    const provider=value('#creation-review-provider')||C.settings.review.provider||'global';
+    const body={search:{provider:value('#creation-search-provider')||C.settings.search.provider||'serpapi'},voice:{provider:value("#creation-voice-provider"),model:value("#creation-voice-model"),voice:value("#creation-voice-id"),speed:Number(value("#creation-voice-speed")),direction:value("#creation-voice-direction")},review:{provider},max_context_chars:Number(value("#creation-context"))};
+    if(provider!=='global'){
+      body.review.model=value('#creation-review-model');
+      if(provider==='custom')body.review.base_url=value('#creation-review-base-url');
+      if(value('#creation-review-key'))body.review.key=value('#creation-review-key');
+    }
+    if(value('#creation-search-key'))body.search.key=value('#creation-search-key');
     C.settings=await send("/api/creation/settings",body,"PUT");
   }
 
@@ -445,7 +466,7 @@ window.PeakCutCreation = (() => {
     if(action==='back-projects'||(action==='section'&&element.dataset.section==='projects'))return showProjects();
     if(action==='configure-review'){
       drawServices();setSection('services');
-      const review=C.settings?.review||{},field=document.querySelector(!review.has_key?'#creation-review-key':'#creation-review-model');
+      const review=C.settings?.review||{},field=document.querySelector((review.provider||'global')==='global'?'#creation-review-provider':!review.has_key?'#creation-review-key':'#creation-review-model');
       field?.scrollIntoView({block:'center'});field?.focus({preventScroll:true});return;
     }
     if(action==="section")return setSection(element.dataset.section);
@@ -498,6 +519,9 @@ window.PeakCutCreation = (() => {
   document.addEventListener("click",async event=>{const element=event.target.closest("[data-create]");if(!element)return;event.preventDefault();element.disabled=true;try{await act(element.dataset.create,element);}catch(error){toast(error.message,"bad");}finally{element.disabled=false;}});
   document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key){C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;C.newTouched[key]=true;}if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}});
   document.addEventListener("change",async event=>{
+    if(event.target.id==='creation-review-provider'){
+      const fields=document.querySelector('#creation-review-fields');if(fields)fields.innerHTML=reviewFields(event.target.value);return;
+    }
     if(event.target.id==='creation-search-provider'){
       const provider=event.target.value, names={serpapi:'SerpAPI',tavily:'Tavily',scrapedo:'Scrape.do'};
       if(!names[provider])return;

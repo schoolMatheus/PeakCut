@@ -273,9 +273,10 @@ def _file_hash(path):
 
 
 def review_media(project, stage, path, expected):
-    settings = store.settings()['review']
-    if not settings.get('key') or not settings.get('model'):
-        raise store.Pending('Configure a chave e um modelo Gemini para ouvir e analisar a mídia antes de avançar.')
+    try:
+        settings = ai.creation_review_settings(store.settings()['review'])
+    except ValueError as error:
+        raise store.Pending(str(error)) from None
     duration = movie.audio_duration(path)
     video = Path(path).suffix.lower() == '.mp4'
     reports = []
@@ -284,12 +285,13 @@ def review_media(project, stage, path, expected):
     while offset < duration - .01:
         check(project)
         length = min(25, duration - offset)
-        operation = ('Analisar imagem e áudio do vídeo' if video else 'Ouvir a narração') + f' de {offset:.3f}s a {offset+length:.3f}s. '
+        operation = ('Revisar imagem e áudio do vídeo' if video else 'Revisar a narração') + f' de {offset:.3f}s a {offset+length:.3f}s. '
         operation += 'Examinar o conteúdo real inteiro desta parte. Retornar JSON {ok:boolean,issues:[string],summary:string}. '
         operation += 'Relatar falhas concretas de fala, pronúncia, sincronização, enquadramento, legibilidade, conteúdo ou mixagem. '
         operation += 'Não inventar inspeção humana. Avaliar os requisitos do trecho, sem exigir que o vídeo inteiro caiba nesta parte.'
         prompt, meta, audit = snapshot(project, stage, operation, {'expected': expected, 'interval': [offset, offset+length]})
-        fingerprint = instructions.digest(source_hash + instructions.digest(prompt) + settings['model'])
+        fingerprint = instructions.digest(source_hash + instructions.digest(prompt) +
+            json.dumps(settings['identity'], sort_keys=True) + 'review-v2')
         receipt = store.folder(project) / 'reviews' / (fingerprint + '.json')
         report = store.read(receipt)
         if not report:
@@ -301,7 +303,8 @@ def review_media(project, stage, path, expected):
             report = ai.creation_review(settings, part, prompt)
             usage.set_context(project['creator'], project['theme'])
             usage.record(report.pop('tokens_in', 0), report.pop('tokens_out', 0), 'creation_review')
-            report.update(start=offset, end=offset+length, model=settings['model'], source_hash=source_hash)
+            report.update(start=offset, end=offset+length, model=settings['model'],
+                          provider=settings['identity']['provider'], review_source=settings['identity']['source'], source_hash=source_hash)
             store.atomic(receipt, report)
             part.unlink(missing_ok=True)
         meta.update(report=report)

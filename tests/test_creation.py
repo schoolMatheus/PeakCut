@@ -434,7 +434,7 @@ class Workflow(unittest.TestCase):
             cid = creators.create({'name': 'Workflow'})['id']
             store.save_memory(cid, {'niche': 'Science', 'confirmed': True})
             store.save_settings({'search': {'key': 'search-secret'}, 'voice': {'provider': 'openai', 'model': 'tts-test', 'voice': 'coral', 'key': 'voice-secret'},
-                                 'review': {'key': 'review-secret', 'model': 'review-test'}})
+                                 'review': {'provider': 'gemini', 'key': 'review-secret', 'model': 'review-test'}})
             p = store.create(cid, {'theme': 'Science', 'duration': 30})
             candidates = [{'url': f'https://example.com/source/{i}'} for i in range(20)]
             with patch.object(creation.ai, 'ready', return_value=True), patch.object(creation.ai, 'models', return_value=['test']), \

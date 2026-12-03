@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import config, creators, ctx
 from .creation_prompts import Pending, digest
@@ -232,7 +233,13 @@ def public(project):
             'status', 'message', 'documents', 'revision', 'approved_revision', 'artifacts', 'questions',
             'source_count', 'feedback', 'metrics', 'history', 'niche_proposal', 'voice_config', 'caption_style',
             'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval')
-    return {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
+    result = {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
+    reports = project.get('single_narration', {}).get('review', {}).get('parts', [])
+    if reports:
+        result['narration_review'] = {'methods': sorted({p.get('method', 'legacy') for p in reports}),
+            'providers': sorted({p.get('provider', '') for p in reports}),
+            'limitations': list(dict.fromkeys(v for p in reports for v in p.get('limitations', [])))}
+    return result
 
 
 def document(project, name, text):
@@ -368,7 +375,7 @@ def number(value, low, high, label):
 def _stored_settings():
     defaults = {'search': {'provider': 'serpapi', 'key': ''},
                 'voice': {'provider': 'elevenlabs', 'key': '', 'model': 'eleven_multilingual_v2', 'voice': '', 'speed': 1.0},
-                'review': {'key': '', 'model': ''}, 'max_context_chars': 240000}
+                'review': {'provider': 'global', 'key': '', 'model': '', 'base_url': ''}, 'max_context_chars': 240000}
     saved = read(config.user_dir(ctx.uid()) / 'creation-settings.json', {})
     for section in ('search', 'voice', 'review'):
         defaults[section].update(saved.get(section) or {})
@@ -406,11 +413,16 @@ def settings(*, public=False):
                           'providers': {name: {'has_key': bool(search_keys.get(name))} for name in SEARCH_PROVIDERS}}
     if not config.ACCOUNTS:
         for section, variable in [('review', 'PEAKCUT_REVIEW_KEY')]:
-            defaults[section]['key'] = defaults[section].get('key') or config._secret(variable, variable + '_FILE')
+            if defaults[section].get('provider') == 'gemini':
+                defaults[section]['key'] = defaults[section].get('key') or config._secret(variable, variable + '_FILE')
         defaults['voice']['key'] = narration_key(defaults['voice']['provider'], defaults['voice'])
     if public:
         for section in ('search', 'voice', 'review'):
             defaults[section]['has_key'] = bool(defaults[section].pop('key', ''))
+        from . import ai
+        choice = ai.current()
+        defaults['review']['global_ai'] = {'label': ai.PROVIDERS.get(choice['provider'], ('IA global',))[0],
+            'model': choice['models'][0] if choice['models'] else '', 'ready': ai.ready()}
     return defaults
 
 
@@ -418,6 +430,17 @@ def save_settings(body):
     from .creation_voice import clean_recipe, RECIPE_FIELDS
     with LOCK:
         value = _stored_settings()
+        review_change = body.get('review', {})
+        if isinstance(review_change, dict):
+            previous = value['review']
+            selected = review_change.get('provider', previous['provider'])
+            if selected not in ('global', 'gemini', 'openai', 'custom'):
+                raise ValueError('Escolha a IA global, Gemini, OpenAI ou uma API compatível para a revisão.')
+            if selected != previous['provider'] or (selected == 'custom' and
+                    str(review_change.get('base_url', previous['base_url'])).strip().rstrip('/') != previous['base_url']):
+                previous['key'] = ''
+            if selected != previous['provider']:
+                previous.update(model='', base_url='')
         voice_change = body.get('voice', {})
         if body.get('replace_voice') is True and isinstance(voice_change, dict):
             previous = value['voice']
@@ -442,7 +465,7 @@ def save_settings(body):
                 if search['key'].strip():
                     value['search']['keys'][provider] = search['key'].strip()
         allowed = {'voice': ('provider', 'key', 'model', 'voice', 'speed', 'direction', 'stability', 'similarity_boost', 'style'),
-                   'review': ('key', 'model')}
+                   'review': ('provider', 'key', 'model', 'base_url')}
         for section, fields in allowed.items():
             if section not in body:
                 continue
@@ -455,7 +478,7 @@ def save_settings(body):
                         v = number(v, 0.25 if field == 'speed' else 0, 4 if field == 'speed' else 1, field)
                     else:
                         v = str(v).strip()
-                        if len(v) > (4000 if field in ('key', 'direction') else 160):
+                        if len(v) > (4000 if field in ('key', 'direction') else 300 if field == 'base_url' else 160):
                             raise ValueError('Configuração longa demais.')
                         if field in ('model', 'voice') and v and not re.fullmatch(r'[\w.\-:/]+', v):
                             raise ValueError('Identificador de modelo ou voz inválido.')
@@ -463,6 +486,13 @@ def save_settings(body):
                         # An empty field keeps the saved key for this service.
                         continue
                     value[section][field] = v
+        review = value['review']
+        review['base_url'] = review['base_url'].rstrip('/')
+        if review['base_url'] and not re.fullmatch(r'https?://[^\s]+', review['base_url']):
+            raise ValueError('O endereço da API de revisão deve começar com http:// ou https://.')
+        address = urlsplit(review['base_url'])
+        if review['base_url'] and (not address.hostname or address.username or address.password or address.query or address.fragment):
+            raise ValueError('Use o endereço da API de revisão sem credenciais, parâmetros ou fragmentos. Informe a chave no campo próprio.')
         if 'voice' in body:
             source = {k: v for k, v in value['voice'].items() if k in RECIPE_FIELDS}
             for field in ('request_config', 'use_speaker_boost'):

@@ -169,8 +169,11 @@ def suggest_voice(cid, value):
         raise ValueError('Informe as referências e descreva o que gosta nelas.')
     context = {'profile': profile, 'heard_audio': False, 'evidence': [], 'limitations': []}
     reference = profile['reference_channels'][0]
-    review = store.settings()['review']
-    if review.get('key') and review.get('model'):
+    try:
+        review = ai.creation_review_settings(store.settings()['review'])
+    except ValueError:
+        review = {}
+    if review.get('provider') == 'gemini' or (review.get('provider') == 'global' and ai.provider() == 'gemini'):
         try:
             with tempfile.TemporaryDirectory(prefix='pc-profile-') as folder:
                 sample, evidence = _reference_audio(reference, folder)
@@ -190,7 +193,7 @@ def suggest_voice(cid, value):
                 context['limitations'].append('A amostra não ofereceu uma análise de fala confiável.')
         except Exception:
             context['limitations'].append('Não foi possível concluir a análise de áudio da primeira referência.')
-    else: context['limitations'].append('O serviço de revisão de áudio não está configurado; esta sugestão usa descrição e texto.')
+    else: context['limitations'].append('A IA escolhida não está disponível para escuta direta nesta integração; esta sugestão usa descrição e texto.')
     try:
         evidence = web.channel_evidence(reference)
         context['evidence'] = [{'url': reference, 'title': evidence.get('title', ''), 'description': evidence.get('description', '')[:4000]}]
