@@ -169,7 +169,7 @@ def install(app, quota, throttle):
             project = guarded(store.get, cid, pid)
             action = body.get('action')
             if action == 'cancel':
-                return creation.cancel(project)
+                return guarded(creation.cancel, project, reason=body.get('reason',''))
             mutate()
             if creation.key(project) in creation._active:
                 raise HTTPException(409, 'O projeto está em execução. Aguarde ou interrompa antes de alterar.')

@@ -117,4 +117,18 @@ class Footage(unittest.TestCase):
         self.assertIn('04_trechos_utilizados.md', self.p['documents'])
 
 
+    def test_resume_skips_previously_failed_source_and_searches_alternatives(self):
+        p=self.p
+        local=store.artifact(p,'assets/replacement.mp4');local.parent.mkdir(parents=True,exist_ok=True);local.write_bytes(b'video')
+        p['media_catalog']=[{'id':'BAD','kind':'video','url':VIDEO},
+            {'id':'GOOD','kind':'video','url':'upload://clip','path':'assets/replacement.mp4'}]
+        p['substitutions']=[{'media_id':'BAD','reason':'download failed'}]
+        def ask(project,stage,operation,schema,*args,**kwargs):
+            return {'queries':['GTA VI analysis alternative']} if 'queries' in schema['properties'] else {'media_id':'GOOD','reason':'Related analysis'}
+        with patch.object(creation,'ask',side_effect=ask),patch.object(creation,'youtube_results') as search,patch.object(creation.web,'download_asset') as download:
+            chosen=creation.choose_asset(p,{'media_id':'BAD','visual_query':'GTA VI analysis'})
+        self.assertEqual(chosen['id'],'GOOD');download.assert_not_called();self.assertTrue(search.called)
+        self.assertGreater(p['footage_search_round'],0)
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

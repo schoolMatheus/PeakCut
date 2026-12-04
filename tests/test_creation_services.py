@@ -47,6 +47,20 @@ class PublicNetwork(unittest.TestCase):
     def test_canonical_urls_remove_tracking_and_fragments(self):
         self.assertEqual(web.canonical('https://EXAMPLE.com/a?utm_source=x&v=1#t'), 'https://example.com/a?v=1')
 
+    def test_headers_are_case_insensitive_without_duplicate_origin(self):
+        calls=[]
+        class Client:
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            @contextmanager
+            def stream(self,method,url,**kwargs):
+                calls.append(kwargs['headers'])
+                yield httpx.Response(200,content=b'ok')
+        with patch.object(web.httpx,'Client',return_value=Client()),patch.object(web,'resolve_public',return_value=(web.urlsplit('https://example.com/a'),'93.184.216.34')):
+            web.fetch('https://example.com/a',headers={'X-Origin':'one','X-origin':'one','host':'example.com'})
+        self.assertEqual(sum(k.lower()=='x-origin' for k in calls[0]),1)
+        self.assertEqual(sum(k.lower()=='host' for k in calls[0]),1)
+
     def test_fetch_pins_dns_and_rejects_redirect_to_private_network(self):
         calls = []
         class Client:

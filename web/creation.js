@@ -62,7 +62,9 @@ window.PeakCutCreation = (() => {
     if(p.status!=='pending')return '';
     let reason=esc(p.message||'A etapa precisa de um ajuste para continuar.');
     let solution='<p>Resolva o motivo indicado acima e clique em <b>Retomar etapa</b> para continuar a produção.</p>';
-    if(p.meme_request&&!p.meme_asset){
+    if(p.pilot_review?.issues?.length){
+      solution=`<ul>${p.pilot_review.issues.map(issue=>`<li>${esc(issue)}</li>`).join('')}</ul><p><b>Retomar etapa</b> aplica as correções do relatório salvo antes de renderizar novamente. A narração será preservada.</p>`;
+    } else if(p.meme_request&&!p.meme_asset){
       const meme=p.meme_request;reason='O roteiro está pronto. Envie um meme para a transição abaixo.';
       solution=`<p><b>Fala:</b> ${esc(meme.excerpt)}</p><p><b>Emoção:</b> ${esc(meme.emotion)}</p><p><b>Contexto:</b> ${esc(meme.context)}</p><p>Envie um vídeo curto em MP4, WEBM ou MOV que combine com esse contexto. Depois, clique em <b>Retomar etapa</b>.</p>${mediaUpload('meme')}`;
     } else if(mediaPause(p)){
@@ -129,7 +131,7 @@ window.PeakCutCreation = (() => {
       <section id="creation-pane-new" class="creation-pane" aria-label="Novo vídeo">
       <form id="creation-new" class="creation-form">
       <label class="f">Tema do vídeo<input id="creation-theme" data-creation-draft="theme" maxlength="2000" required value="${esc(C.theme)}" placeholder="Qual assunto você quer explicar?"></label>
-      <div class="row"><label class="f">Duração desejada (segundos)<input type="number" id="creation-duration" data-creation-draft="duration" min="5" max="3600" value="${esc(C.duration)}"></label><span class="help">A narração define os tempos finais.</span></div>
+      <div class="row"><label class="f">Duração desejada (segundos)<input type="number" id="creation-duration" data-creation-draft="duration" min="5" max="3600" value="${esc(C.duration)}"><span class="hint">A narração define os tempos finais.</span></label></div>
       <label class="f">Referências opcionais<textarea id="creation-references" data-creation-draft="references" rows="3" placeholder="Um link por linha. A pesquisa também buscará outras fontes.">${esc(C.references)}</textarea></label>
       <label class="f">Orientações para este vídeo<textarea id="creation-brief" data-creation-draft="brief" rows="2" placeholder="Público, abordagem ou uma preferência específica.">${esc(C.brief)}</textarea></label>
       <div id="creation-new-voice-controls" class="creation-voice-controls"></div>
@@ -464,7 +466,7 @@ window.PeakCutCreation = (() => {
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
     target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):`<p class="creation-message">${esc(p.message||"")}</p>`}
       ${narrationReview(p)}${captionReview(p)}
-      ${video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(video)}"></video><p class="help">${p.artifacts?.final?"Exportação final · 1080×1920":"Piloto completo · 540×960"} · narração sintetizada por IA</p>`:""}
+      ${video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(video)}"></video><p class="help">${p.artifacts?.final?"Exportação final · 1080×1920":"Último piloto gerado · 540×960"} · narração sintetizada por IA</p>`:""}
       <div class="creation-controls">${actions}</div>${feedback}
       ${!active&&!mediaPause(p)?`<section class="creation-media"><h3>Adicionar mídia ao projeto</h3>${mediaUpload()}</section>`:''}
       ${p.artifacts?.final?`<div class="row"><a class="btn primary" href="${file(p.artifacts.final,true)}">Baixar vídeo final</a>${p.artifacts.subtitles?`<a class="btn" href="${file(p.artifacts.subtitles,true)}">Baixar legendas</a>`:""}</div>`:""}

@@ -3,7 +3,7 @@ import {
   AbsoluteFill,
   Sequence,
   Img,
-  Html5Video,
+  OffthreadVideo,
   useCurrentFrame,
   useVideoConfig,
   delayRender,
@@ -214,7 +214,7 @@ const VideoClip: React.FC<{ clip: Clip; src: string }> = ({ clip, src }) => {
   const frame = useCurrentFrame();
   const motion = motionStyle(clip.motion, frame, clip.durationInFrames);
   return (
-    <Html5Video
+    <OffthreadVideo
       src={src}
       muted
       volume={0}

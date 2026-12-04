@@ -178,6 +178,23 @@ class RenderBoundary(unittest.TestCase):
             final_frame = np.asarray(Image.open(root / 'final-frame.png').convert('RGB'), dtype=float)
             self.assertLess(np.mean(np.abs(pilot_frame - final_frame)), 12)
 
+    def test_moving_video_keeps_source_frame_order_at_thirty_fps(self):
+        from studio import tools, media
+        if tools.setup():self.skipTest('FFmpeg missing')
+        with tempfile.TemporaryDirectory(prefix='pc-cadence-') as temp:
+            root=Path(temp);source=root/'moving.mp4';output=root/'output.mp4'
+            media.run(['ffmpeg','-y','-v','error','-f','lavfi','-i','testsrc2=size=180x320:rate=30:duration=1','-c:v','libx264','-pix_fmt','yuv420p',str(source)])
+            timeline={'aspect':'9:16','scenes':[{'id':'MOVE','duration':1.,'media':'moving.mp4','motion':'none','fit':'cover'}]}
+            self.render.render(timeline,root,output,height=320)
+            def frames(path):
+                raw=__import__('subprocess').check_output(['ffmpeg','-v','error','-i',str(path),'-vf','scale=45:80,format=gray','-f','rawvideo','-'])
+                return np.frombuffer(raw,dtype=np.uint8).reshape(-1,80,45).astype(float)
+            original=frames(source);rendered=frames(output)
+            self.assertEqual(len(rendered),30)
+            for frame in (2,7,12,17,22,27):
+                errors=np.mean(np.abs(original-rendered[frame]),axis=(1,2))
+                self.assertEqual(int(np.argmin(errors)),frame,'Rendering must select the corresponding source frame')
+
     def test_audio_loop_stays_inside_explicit_source_segment(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

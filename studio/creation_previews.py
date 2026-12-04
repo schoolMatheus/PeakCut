@@ -128,9 +128,25 @@ def _caption_identity(project, timeline):
     return prompts.digest(json.dumps(identity, sort_keys=True))
 
 
+def caption_content_signature(project, timeline):
+    canonical = _engine().movie.canonicalize(timeline, store.folder(project))
+    return prompts.digest(json.dumps({'captions':[t for t in canonical['tracks'] if t['type']=='captions'],
+        'style':canonical['format'].get('captionStyle'), 'appearance':canonical['format'].get('captionAppearance'),
+        'audio':(project.get('single_narration') or {}).get('sha256')}, sort_keys=True))
+
+
+def preserve_caption_content_approval(project):
+    approved=project.get('captions_approval') or {};preview=project.get('captions_preview') or {}
+    if approved.get('sha256') and approved.get('sha256')==preview.get('sha256') and project.get('caption_timeline'):
+        _check_caption_files(project,preview)
+        project['caption_content_approval']={'signature':caption_content_signature(project,project['caption_timeline']),
+            'at':approved['at'],'original_sha256':approved['sha256']}
+
+
 def prepare_captions(project, timeline):
     from . import creation_captions
     from .creation_policy import clean_text_layers
+    preserve_caption_content_approval(project)
     timeline = clean_text_layers(timeline)
     engine = _engine()
     style = project.get('caption_style', 'segment_v1')
@@ -160,6 +176,11 @@ def prepare_captions(project, timeline):
         store.document(project, CAPTIONS_DOC, engine._json_doc(
             '# Prévia das legendas\nTrecho real em 9:16 e imagem renderizados com o mesmo modelo de legenda da exportação final. '
             'Aprovação humana ainda pendente.', preview))
+    content_approval=project.get('caption_content_approval') or {}
+    if content_approval.get('signature')==caption_content_signature(project,prepared):
+        _check_caption_files(project,preview)
+        project['captions_approval']={'sha256':preview['sha256'],'identity':identity,'at':content_approval['at']}
+        store.save(project)
     reuse_caption_approval(project, preview)
     approved = project.get('captions_approval') or {}
     if approved.get('sha256') != preview['sha256'] or approved.get('identity') != identity:
@@ -342,6 +363,7 @@ def approve_captions(project, sha256):
         raise ValueError('O estilo ou a montagem mudaram. Gere e aprove a prévia atual.')
     _check_caption_files(project, preview)
     project['captions_approval'] = {'sha256': sha256, 'identity': preview['identity'], 'at': time.time()}
+    preserve_caption_content_approval(project)
     project['history'].append({'action': 'approve_captions', 'sha256': sha256, 'at': time.time()})
     current = store.read_documents(project, [CAPTIONS_DOC])[CAPTIONS_DOC]
     store.document(project, CAPTIONS_DOC, current + '\n\n## Decisão do usuário\nEstilo e prévia aprovados explicitamente: ' + sha256 + '.\n')

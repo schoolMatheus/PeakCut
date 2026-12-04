@@ -118,7 +118,7 @@ def ask(project, stage, operation, schema, extra=None):
                 sent_meta.update(model=ai.models()[0], kind='provider_send')
                 store.atomic(sent_path, sent_meta)
                 return current_prompt
-            value, incoming, outgoing = ai.call(ai.models()[0], prompt, schema, timeout=240, prompt_factory=fresh_prompt)
+            value, incoming, outgoing = ai.call(ai.models()[0], prompt, schema, timeout=900, prompt_factory=fresh_prompt)
             usage.set_context(project['creator'], project['theme'])
             usage.record(incoming, outgoing, f'creation_{stage}')
             if not isinstance(value, dict):
@@ -301,6 +301,8 @@ def review_media(project, stage, path, expected):
         operation = ('Revisar imagem e áudio do vídeo' if video else 'Revisar a narração') + f' de {offset:.3f}s a {offset+length:.3f}s. '
         operation += 'Examinar o conteúdo real inteiro desta parte. Retornar JSON {ok:boolean,issues:[string],summary:string}. '
         operation += 'Relatar falhas concretas de fala, pronúncia, sincronização, enquadramento, legibilidade, conteúdo ou mixagem. '
+        if any(s.get('preserve_framing') for s in project.get('integrated',{}).get('scenes',[])):
+            operation += 'O usuário aprovou o enquadramento completo com contain e barras; não reprovar essa preferência estética. '
         operation += 'Não inventar inspeção humana. Avaliar os requisitos do trecho, sem exigir que o vídeo inteiro caiba nesta parte.'
         prompt, meta, audit = snapshot(project, stage, operation, {'expected': expected, 'interval': [offset, offset+length]})
         fingerprint = instructions.digest(source_hash + instructions.digest(prompt) +
@@ -370,8 +372,10 @@ def narration(project):
 def choose_asset(project, specification, kind='image'):
     catalog = project.setdefault('media_catalog', [])
     required_video = kind == 'image' and editorial.active(project)
-    requested_id = project.get('meme_asset') if required_video and specification.get('id') == (project.get('meme_request') or {}).get('scene_id') else specification.get('media_id')
+    requested_id = project.get('meme_asset') if required_video and (project.get('meme_request') or {}).get('placement') != 'visual_insert' and specification.get('id') == (project.get('meme_request') or {}).get('scene_id') else specification.get('media_id')
     chosen = next((v for v in catalog if v['id'] == requested_id), None)
+    if chosen and chosen.get('url') in project.get('media_failures', {}):
+        chosen = None
     if chosen and not (chosen.get('kind', 'image') in (('video',) if required_video else ('image', 'video')) if kind == 'image' else chosen.get('kind') == 'audio'):
         chosen = None
     if chosen and chosen.get('path') and store.artifact(project, chosen['path']).is_file():
@@ -394,10 +398,27 @@ def choose_asset(project, specification, kind='image'):
         except Exception:
             pass
         options = [v for v in catalog if (v.get('kind', 'image') in (('video',) if required_video else ('image', 'video')) if kind == 'image' else v.get('kind') == 'audio')]
-    failed = []
-    for attempt in range(4):
+    failures = project.setdefault('media_failures', {})
+    # Old failures also survive restarts; downloaded local files remain usable.
+    old_failed = {v['media_id'] for v in project.get('substitutions', []) if v.get('media_id')}
+    failed = [v['id'] for v in catalog if (v.get('url') in failures or v['id'] in old_failed)
+              and not (v.get('path') and store.artifact(project,v['path']).is_file())]
+    for attempt in range(12 if required_video else 4):
+        if required_video and (attempt % 4 == 0 and (failed or attempt)):
+            announce(project, 'Buscando outras fontes de vídeo para a cena; os links que falharam serão ignorados.')
+            queries = ask(project, 4, 'Propor três consultas curtas diferentes para encontrar clipes relacionados à fala. '
+                          'Preservar o jogo, empresa ou criador e o contexto. Não usar links que falharam.',
+                          obj({'queries':arr()}), {'scene':specification,'failed_urls':list(failures)[-30:]})
+            project['footage_search_round'] = project.get('footage_search_round',0)+1
+            for alternative in queries.get('queries',[])[:3]:
+                youtube_results(project, str(alternative)[:300])
+            options = [v for v in catalog if v.get('kind') == 'video' and v['id'] != project.get('meme_asset')]
+        options = [v for v in options if v['id'] != project.get('meme_asset') or v['id'] == requested_id]
+
         if chosen is None or chosen['id'] in failed:
-            available = [v for v in options if v['id'] not in failed]
+            available = [v for v in options if v['id'] not in failed and v['id'] not in specification.get('excluded_media_ids',[])]
+            if not available and required_video and attempt < 8:
+                continue
             if not available:
                 raise store.Pending('Não foi possível obter uma mídia adequada para: ' + query[:150] + '. Envie uma mídia ao projeto ou refine a pesquisa.')
             selected = ask(project, 4, 'Selecionar mídia adequada à cena/faixa. Respeitar contexto e condições identificadas. '
@@ -422,11 +443,13 @@ def choose_asset(project, specification, kind='image'):
             return chosen
         except Cancelled:
             raise
-        except Exception:
+        except Exception as error:
+            failures[chosen.get('url',chosen['id'])] = {'media_id':chosen['id'],'reason':type(error).__name__}
             failed.append(chosen['id'])
             project.setdefault('substitutions', []).append({'media_id': chosen['id'], 'reason': 'Obtenção indisponível; alternativa necessária.'})
+            store.save(project)
             chosen = None
-    raise store.Pending('As mídias candidatas não puderam ser obtidas. Envie uma alternativa e retome a montagem.')
+    raise store.Pending('A busca automática tentou fontes alternativas, mas não conseguiu baixar os clipes desta cena. A narração e as cenas foram preservadas. Consulte os detalhes das fontes ou tente novamente mais tarde.' if required_video else 'As mídias candidatas não puderam ser obtidas. Envie uma alternativa e retome a montagem.')
 
 
 def render_progress(project):
@@ -456,13 +479,16 @@ def repair_render(project, issue):
                 'original_volume', 'text_x', 'text_y')
     fields = {key: SCENE['properties'][key] for key in editable}
     fields['id'] = {'type': 'STRING', 'enum': list(previous)}
-    schema = obj({'document': STR, 'scenes': arr(obj(fields, ['id'])), 'tracks': arr(TRACK)}, ['document', 'scenes'])
+    schema = obj({'document': STR, 'scenes': arr(obj(fields, ['id'])), 'tracks': arr(TRACK),
+                  'replace_media_scene_ids':arr({'type':'STRING','enum':list(previous)})}, ['document', 'scenes'])
     announce(project, 'Corrigindo os problemas da revisão, preservando as cenas e a narração aprovada.')
     for attempt in range(2):
         fixed = ask(project, 4, 'Corrigir os erros concretos de validação, renderização ou revisão em render_issue. '
                     'Retornar somente ajustes visuais para IDs existentes em current. Não criar, remover ou renomear cenas. '
                     'Cenas omitidas permanecem intactas. Preservar ordem, duração, fatos, legendas e áudio narrado. '
-                    'Não gerar código nem alegar corrigir voz com imagem.', schema,
+                    'Não gerar código nem alegar corrigir voz com imagem. Vídeos com legendas incorporadas ou imagens sem relação '
+                    'exigem substituição: indicar replace_media_scene_ids e nova visual_query. Respeitar preserve_framing; '
+                    'não substituir uma escolha estética explícita do usuário.', schema,
                     extra={'current': original, 'render_issue': issue, 'allowed_scene_ids': list(previous),
                            'media_catalog': project.get('media_catalog', [])})
         patches = fixed.get('scenes', [])
@@ -476,6 +502,20 @@ def repair_render(project, issue):
     by_id = {v['id']: v for v in updated['scenes']}
     for patch in patches:
         by_id[patch['id']].update({key: value for key, value in patch.items() if key in editable})
+    replacement_ids=set(fixed.get('replace_media_scene_ids',[]))
+    for scene in updated['scenes']:
+        old=previous[scene['id']]
+        if scene.get('visual_query')!=old.get('visual_query') and scene.get('media_id')==old.get('media_id'):
+            replacement_ids.add(scene['id'])
+    for ident in replacement_ids:
+        if ident not in by_id:raise store.Pending('A revisão indicou uma cena inválida; o projeto foi preservado.')
+        scene=by_id[ident];old=previous[ident].get('media_id')
+        scene['excluded_media_ids']=[v for v in set(scene.get('excluded_media_ids',[])+[old]) if v]
+        scene.pop('media_id',None);scene.pop('media',None)
+    for scene in updated['scenes']:
+        if previous[scene['id']].get('preserve_framing'):
+            for field in ('fit','focus_x','focus_y','motion'):
+                if field in previous[scene['id']]:scene[field]=previous[scene['id']][field]
     if 'tracks' in fixed:
         updated['tracks'] = fixed['tracks']
     project['integrated'] = clean_text_layers(updated)
@@ -486,6 +526,9 @@ def repair_render(project, issue):
 
 
 def pilot(project, repair_attempt=0):
+    from .creation_review_recovery import recover
+    if not repair_attempt and recover(project):
+        repair_attempt=1
     if project.get('review_narration', False) and not previews.present_narration(project, stage=4):
         return
     from . import creation_narration
@@ -511,6 +554,10 @@ def pilot(project, repair_attempt=0):
     if project['integrated'] != before_selection:
         store.document(project, I, _json_doc('# Roteiro integrado — mídias selecionadas\nFormato 9:16. '
                        'As mídias locais e seus identificadores são preservados nas retomadas e nas prévias.', project['integrated']))
+    request=project.get('meme_request') or {}
+    if request.get('placement')=='visual_insert' and project.get('meme_asset'):
+        meme=next(v for v in project['media_catalog'] if v['id']==project['meme_asset'])
+        timeline['meme_insert']={**request,'file':meme['path']}
     if editorial.active(project):
         from .creation_timeline import migrate
         editorial.coverage(project, migrate(timeline))
@@ -563,10 +610,17 @@ def pilot(project, repair_attempt=0):
                     'substitutions': project.get('substitutions', []), 'media_catalog': project.get('media_catalog', []),
                     'footage_usage': project.get('footage_usage', [])}))
     if not report['ok']:
+        from .creation_review_recovery import findings,fix_spelling
+        project['failed_pilot_review']=report
+        project['pilot_review']={'revision':revision,'issues':findings(report)}
+        store.save(project)
         if repair_attempt == 0:
+            fix_spelling(project)
             repair_render(project, {'code': 'audiovisual_review', 'review': report})
             return pilot(project, repair_attempt=1)
-        raise store.Pending('A revisão automática encontrou problemas no piloto. Consulte o relatório, envie ajustes ou refaça a montagem.')
+        raise store.Pending('O piloto está pronto, mas a revisão encontrou pendências. Veja os problemas abaixo. Retomar etapa tentará corrigir o relatório salvo antes de remontar; não é necessário refazer roteiro ou narração.')
+    project.pop('failed_pilot_review',None)
+    project.pop('pilot_review',None)
     project.update(status='waiting_feedback', message='Piloto completo disponível. Assista, envie ajustes ou aprove esta versão.')
     if not project.get('footage_usage'):
         project['message'] += ' Esta versão usa imagens; nenhum trecho de vídeo foi incorporado. Consulte o registro de mídias.'
@@ -574,24 +628,43 @@ def pilot(project, repair_attempt=0):
 
 
 def apply_visual_changes(project, changes):
+    existing = {v['id']:v for v in project['integrated']['scenes']}
+    scene_schema={**SCENE,'properties':{**SCENE['properties'],'id':{'type':'STRING','enum':list(existing)}}}
     updated = ask(project, 4, 'Aplicar SOMENTE as alterações objetivas descritas em requested_changes. '
                   'Não adivinhar os demais comentários ou perguntas pendentes. Preservar IDs, falas e fatos. '
-                  'Usar somente operações suportadas e não alterar texto narrado.', SCRIPT,
+                  'Usar somente operações suportadas e não alterar texto narrado. '
+                  'Se o usuário pedir troca de vídeo, retornar replace_media_scene_ids com os IDs das cenas a substituir; '
+                  'reescrever visual_query para buscar o vídeo pedido, sem reutilizar a mídia atual nessas cenas. '
+                  'Não afirmar que a troca foi concluída antes da busca e do render.',
+                  obj({**SCRIPT['properties'],'scenes':arr(scene_schema),'replace_media_scene_ids':arr({'type':'STRING','enum':list(existing)})}, ['document','scenes','tracks','replace_media_scene_ids']),
                   {'current': project['integrated'], 'requested_changes': changes,
                    'media_catalog': project.get('media_catalog', [])})
     existing = {v['id']: v for v in project['integrated']['scenes']}
-    if {v.get('id') for v in updated['scenes']} != set(existing):
-        raise store.Pending('A revisão mudou a estrutura de cenas. Refaça o roteiro para manter a sincronização.')
+    incoming={v.get('id'):v for v in updated['scenes']}
+    if not set(incoming).issubset(existing) or len(incoming)!=len(updated['scenes']):
+        raise store.Pending('A IA indicou cenas inválidas no ajuste visual. As cenas e a narração foram preservadas; retome para tentar novamente, sem refazer o roteiro.')
+    updated['scenes']=[{**copy.deepcopy(original),**incoming.get(ident,{})} for ident,original in existing.items()]
+    replacement_ids=set(updated.get('replace_media_scene_ids',[]))
+    if not replacement_ids.issubset(existing):
+        raise store.Pending('A revisão indicou uma cena inexistente; o piloto anterior foi preservado.')
     for scene in updated['scenes']:
         original = existing[scene['id']]
-        for field in ('audio', 'duration', 'caption', 'captions', 'timeline_start', 'footage_role', 'context_reason'):
+        media_changed=scene.get('media_id')!=original.get('media_id')
+        query_changed=scene.get('visual_query')!=original.get('visual_query')
+        if scene['id'] in replacement_ids or (query_changed and not media_changed):
+            scene.pop('media_id',None);scene.pop('media',None)
+            scene['excluded_media_ids']=[v for v in set(original.get('excluded_media_ids',[])+[original.get('media_id')]) if v]
+        elif media_changed:
+            scene.pop('media',None)
+        for field in ('audio', 'duration', 'caption', 'captions', 'timeline_start', 'footage_role', 'context_reason', 'narration_plan', 'references'):
 
             if field in original:
                 scene[field] = original[field]
         scene['start'] = store.number(scene.get('start', original.get('start', 0)), 0, 86400, 'Início da mídia')
         scene['focus_x'] = store.number(scene.get('focus_x', original.get('focus_x', .5)), 0, 1, 'Foco horizontal')
         scene['focus_y'] = store.number(scene.get('focus_y', original.get('focus_y', .5)), 0, 1, 'Foco vertical')
-    project['integrated']['scenes'] = updated['scenes']
+    by_id={scene['id']:scene for scene in updated['scenes']}
+    project['integrated']['scenes'] = [by_id[ident] for ident in existing]
     project['integrated']['tracks'] = updated.get('tracks', project['integrated']['tracks'])
     store.document(project, I, _json_doc(updated['document'], project['integrated']))
 
@@ -606,10 +679,13 @@ def feedback(project, text, *, remember=False, operation_id=None):
         project['feedback'].append({'text': text, 'at': time.time(), 'revision': project['revision'],
                                     'remember': bool(remember), 'operation_id': operation_id})
     project['approved_revision'] = None
+    project['status']='running'
+    announce(project, 'Aplicando seu pedido de revisão visual. O piloto exibido ainda é a versão anterior; aguarde a nova montagem.')
     result = ask(project, 4, 'Converter feedback em mudanças objetivas. Se faltar informação, fazer perguntas específicas '
                  'sem adivinhar preferências. changes é a explicação das mudanças claras; restart_stage é 2 para '
                  'alterar conteúdo/roteiro, 3 para voz/narração ou 4 para edição visual/áudio. Não pedir esclarecimento '
-                 'sobre pedidos já claros. needs_clarification booleano, questions lista de perguntas.',
+                 'sobre pedidos já claros. Trocar vídeo, imagem ou gancho visual sem mudar a fala exige restart_stage 4; '
+                 'não refazer roteiro nem narração nesses pedidos. needs_clarification booleano, questions lista de perguntas.',
                  obj({'needs_clarification': BOOL, 'questions': arr(), 'changes': STR, 'restart_stage': NUM}),
                  {'feedback': project['feedback'], 'timeline': project['timeline']})
     if remember:
@@ -640,6 +716,10 @@ def feedback(project, text, *, remember=False, operation_id=None):
 
 
 def invalidate(project, stage):
+    if stage == 4:
+        previews.preserve_caption_content_approval(project)
+    if stage <= 3:
+        project.pop('caption_content_approval',None)
     if stage <= 3:
         project['voice_take'] = project.get('voice_take', 0) + 1
         for field in ('narration_preview', 'narration_approval', 'narration_voice', 'single_narration', 'caption_overrides', 'caption_preview_target'):
@@ -750,7 +830,8 @@ def run(cid, pid, *, niche=False):
                                        'cpu_seconds': round(time.process_time()-cpu, 3)})
             store.save(project)
     except Cancelled:
-        project.update(status='cancelled', message='Execução interrompida. Os arquivos já produzidos foram preservados.')
+        project['cancel_reason']=store.get(cid,pid).get('cancel_reason','A execução recebeu um pedido de parada.')
+        project.update(status='cancelled', message=cancel_message(project))
         store.save(project)
     except Exception as error:
         status = 'pending' if isinstance(error, (store.Pending, ValueError)) else 'error'
@@ -820,7 +901,7 @@ def _execute_request(cid, pid):
             store.save(project)
     except Cancelled:
         project = store.get(cid, pid)
-        project.update(status='cancelled', message='Execução interrompida; arquivos preservados.')
+        project.update(status='cancelled', message=cancel_message(project))
         store.save(project)
     except Exception as error:
         project = store.get(cid, pid)
@@ -832,14 +913,21 @@ def _execute_request(cid, pid):
         ctx.bump()
 
 
-def cancel(project):
+def cancel_message(project):
+    return (project.get('cancel_reason') or 'A execução recebeu um pedido de parada.') + ' Os arquivos e as aprovações já salvos foram preservados. Clique em Retomar etapa para continuar de onde parou.'
+
+
+def cancel(project, *, reason=''):
+    if not isinstance(reason,str) or len(reason)>500:
+        raise ValueError('Informe o motivo da interrupção em até 500 caracteres.')
     with store.LOCK:
+        project['cancel_reason']=reason.strip() or 'A execução foi interrompida por um pedido de parada.'
         event = _active.get(key(project))
         if event:
             event.set()
-            project.update(status='cancelling', message='Interrompendo após a operação atual.')
+            project.update(status='cancelling', message='Interrompendo após a operação atual. Motivo: ' + project['cancel_reason'] + ' Aguarde a parada para retomar.')
         else:
-            project.update(status='cancelled', message='Execução interrompida; arquivos preservados.')
+            project.update(status='cancelled', message=cancel_message(project))
         store.save(project)
     return store.public(project)
 

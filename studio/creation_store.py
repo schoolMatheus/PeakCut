@@ -236,7 +236,7 @@ def public(project):
             'status', 'message', 'documents', 'revision', 'approved_revision', 'artifacts', 'questions',
             'source_count', 'feedback', 'metrics', 'history', 'niche_proposal', 'voice_config', 'caption_style',
             'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval',
-            'caption_appearance', 'caption_correction_message', 'editorial_policy', 'meme_request', 'meme_asset', 'footage_coverage')
+            'caption_appearance', 'caption_correction_message', 'pilot_review', 'editorial_policy', 'meme_request', 'meme_asset', 'footage_coverage')
     result = {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
     reports = project.get('single_narration', {}).get('review', {}).get('parts', [])
     if reports:

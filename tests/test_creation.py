@@ -135,6 +135,31 @@ class Storage(unittest.TestCase):
         self.assertEqual(p['integrated']['scenes'][1],scenes[1])
         self.assertEqual(p['integrated']['tracks'],[{'kind':'music'}])
 
+    def test_requested_video_replacement_cannot_keep_old_media(self):
+        from studio import creation
+        p=store.create(self.creator,{'theme':'Topic'})
+        original={'id':'CENA-001','media_id':'OLD','media':'assets/old.mp4','visual_query':'Old query',
+            'audio':'voice.wav','caption':'Keep speech','captions':[],'duration':6.,'timeline_start':0,'tracks':[]}
+        p['integrated']={'scenes':[original,{**original,'id':'CENA-002'}],'tracks':[]}
+        updated={**original,'visual_query':'Famous GTA news creator announcing the rumor'}
+        with patch.object(creation,'ask',return_value={'document':'New opening','scenes':[updated],'tracks':[],
+             'replace_media_scene_ids':['CENA-001']}):
+            creation.apply_visual_changes(p,'Replace the first video with a famous news creator')
+        scene=p['integrated']['scenes'][0]
+        self.assertNotIn('media_id',scene);self.assertNotIn('media',scene)
+        self.assertIn('OLD',scene['excluded_media_ids'])
+        self.assertEqual([s['id'] for s in p['integrated']['scenes']],['CENA-001','CENA-002'])
+        self.assertEqual(scene['audio'],'voice.wav');self.assertEqual(scene['duration'],6.)
+
+    def test_interruption_explains_reason_and_how_to_resume(self):
+        from studio import creation
+        p=store.create(self.creator,{'theme':'Topic'})
+        creation.cancel(p,reason='Parada para ajustar o enquadramento solicitado.')
+        self.assertEqual(p['status'],'cancelled')
+        self.assertIn('enquadramento',p['message'])
+        self.assertIn('Retomar etapa',p['message'])
+        self.assertIn('preservados',p['message'])
+
     def test_projects_are_isolated_and_paths_cannot_escape(self):
         p = store.create(self.creator, {'theme': 'A factual topic', 'duration': 45})
         self.assertEqual(p['aspect'], '9:16')

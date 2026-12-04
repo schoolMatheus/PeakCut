@@ -797,7 +797,7 @@ def creation_review(settings, path, prompt):
     if selected == 'global':
         if image:
             try:
-                text, incoming, outgoing = see(_wrapped(request, schema), image, timeout=240)
+                text, incoming, outgoing = see(_wrapped(request, schema), image, timeout=900)
             except AIError as error:
                 if not re.search(r'HTTP (400|415|422)\b', str(error)):
                     raise
@@ -809,7 +809,7 @@ def creation_review(settings, path, prompt):
         if not image:
             if had_frames:
                 request += '\nNenhuma imagem foi aceita pelo serviço. Revise somente transcrição e medições, sem alegar inspeção visual.'
-            result, incoming, outgoing = call(settings['model'], request, schema, timeout=240)
+            result, incoming, outgoing = call(settings['model'], request, schema, timeout=900)
     else:
         content = _wrapped(request, schema)
         if image:

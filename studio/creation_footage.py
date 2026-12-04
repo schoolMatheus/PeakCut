@@ -17,6 +17,8 @@ def youtube_results(project, query):
         return []
     cache = project.setdefault('search_cache', {})
     key = f"youtube:{project.get('research_round', 0)}:{query}"
+    if project.get('footage_search_round'):
+        key += f":alternatives-{project['footage_search_round']}"
     if key not in cache:
         try:
             found = engine.web.search_youtube(query)

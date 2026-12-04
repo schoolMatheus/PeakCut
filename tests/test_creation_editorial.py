@@ -47,6 +47,19 @@ class Editorial(unittest.TestCase):
         result['scenes'][0]['duration']=10
         with self.assertRaises(store.Pending):editorial.plan(p,result)
 
+    def test_meme_insert_splits_only_visual_clip_and_keeps_audio(self):
+        p,t=self.fixture(90)
+        t['format']['durationInFrames']=300
+        t['tracks'][0]['clips']=[{'id':'ORIGINAL','sceneId':'A','assetId':'V','startFrame':0,'durationInFrames':300}]
+        t['tracks'].append({'type':'audio','clips':[{'id':'VOICE','durationInFrames':300}]});t['transitions']=[]
+        original=copy.deepcopy(t)
+        result=editorial.insert_meme(t,{'scene_id':'A','file':'assets/meme.mp4','max_duration':2})
+        self.assertEqual(t,original)
+        self.assertEqual(result['tracks'][1],t['tracks'][1])
+        self.assertEqual(sum(c['durationInFrames'] for c in result['tracks'][0]['clips']),300)
+        self.assertEqual(result['tracks'][0]['clips'][1]['durationInFrames'],60)
+        self.assertEqual({c['sceneId'] for c in result['tracks'][0]['clips']},{'A'})
+
     def test_legacy_projects_are_not_silently_rewritten(self):
         p,t=self.fixture(0);p.pop('editorial_policy')
         editorial.coverage(p,t)

@@ -93,7 +93,7 @@ async function bundleForJob(cacheDir) {
   }
 }
 
-async function serveBundle(directory, assetOrigin) {
+async function serveBundle(directory, assetOrigin, frameOrigin) {
   const contentTypes = {
     ".html": "text/html",
     ".js": "application/javascript",
@@ -119,7 +119,7 @@ async function serveBundle(directory, assetOrigin) {
         "Content-Type":
           contentTypes[path.extname(resolved)] || "application/octet-stream",
         "Content-Length": info.size,
-        "Content-Security-Policy": `default-src 'self' ${assetOrigin} data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ${assetOrigin}; font-src 'self' ${assetOrigin} data:; media-src 'self' ${assetOrigin} blob:; img-src 'self' ${assetOrigin} data: blob:; object-src 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'self' ${assetOrigin} ${frameOrigin} data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ${assetOrigin} ${frameOrigin}; font-src 'self' ${assetOrigin} data:; media-src 'self' ${assetOrigin} blob:; img-src 'self' ${assetOrigin} ${frameOrigin} data: blob:; object-src 'none'; base-uri 'none'`,
       });
       createReadStream(resolved)
         .on("error", () => response.destroy())
@@ -190,7 +190,12 @@ async function main() {
     throw new Error("The Remotion browser is not installed");
   const built = await bundleForJob(job.bundleDir);
   const assetOrigin = new URL(job.fontUrl).origin;
-  const serveUrl = await serveBundle(built, assetOrigin);
+  const reservation = createServer();
+  await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
+  const framePort = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  const frameOrigin = `http://localhost:${framePort}`;
+  const serveUrl = await serveBundle(built, assetOrigin, frameOrigin);
   browser = await openBrowser("chrome", {
     browserExecutable: installed.path,
     logLevel: "error",
@@ -204,7 +209,7 @@ async function main() {
       },
     },
   });
-  restrictBrowser(browser, new Set([assetOrigin, serveUrl]));
+  restrictBrowser(browser, new Set([assetOrigin, serveUrl, frameOrigin]));
   const inputProps = {
     timeline: job.timeline,
     media: job.media,
@@ -212,6 +217,7 @@ async function main() {
     height: job.height,
   };
   const options = {
+    port: framePort,
     serveUrl,
     inputProps,
     puppeteerInstance: browser,

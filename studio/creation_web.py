@@ -45,7 +45,7 @@ def resolve_public(url):
         raise ValueError('Use uma URL HTTP/HTTPS pública, sem credenciais ou portas alternativas.') from None
 
 
-def fetch(url, *, limit=MAX_PAGE, method='GET', headers=None, body=None, allowed_hosts=None, response_info=None, deadline=None, output=None):
+def fetch(url, *, limit=MAX_PAGE, method='GET', headers=None, body=None, allowed_hosts=None, response_info=None, deadline=None, output=None, allow_http_errors=False):
     """Validate every redirect and pin DNS to the validated public address."""
     current = str(url)
     with httpx.Client(timeout=25, follow_redirects=False, trust_env=False) as client:
@@ -55,8 +55,9 @@ def fetch(url, *, limit=MAX_PAGE, method='GET', headers=None, body=None, allowed
                 raise ValueError('O serviço tentou acessar um destino fora dos domínios permitidos.')
             authority = f'[{ip}]' if ':' in ip else ip
             target = urlunsplit((parsed.scheme, authority + (f':{parsed.port}' if parsed.port else ''), parsed.path or '/', parsed.query, ''))
-            request_headers = {**(headers or {}), 'Host': parsed.netloc}
-            request_headers.setdefault('User-Agent', 'PeakCut/1.0 (public research)')
+            request_headers = {k.lower(): v for k,v in (headers or {}).items()}
+            request_headers['host'] = parsed.netloc
+            request_headers.setdefault('user-agent', 'PeakCut/1.0 (public research)')
             with client.stream(method, target, headers=request_headers, content=body,
                                extensions={'sni_hostname': parsed.hostname}) as response:
                 if response.status_code in (301, 302, 303, 307, 308):
@@ -70,7 +71,7 @@ def fetch(url, *, limit=MAX_PAGE, method='GET', headers=None, body=None, allowed
                         method, body = 'GET', None
                     current = next_url
                     continue
-                if response.status_code not in (200, 206):
+                if response.status_code not in (200, 206) and not allow_http_errors:
                     raise ValueError(f'A fonte respondeu HTTP {response.status_code}; conteúdo não consultado.')
                 try:
                     length = int(response.headers.get('content-length', '0'))
@@ -122,7 +123,7 @@ def youtube_session(options=None, *, byte_limit=MAX_MEDIA):
     import threading
     import urllib.request
     from yt_dlp.networking.common import RequestHandler, Response
-    from yt_dlp.networking.exceptions import RequestError
+    from yt_dlp.networking.exceptions import RequestError, HTTPError
     allowed = ('youtube.com', 'youtu.be', 'googlevideo.com', 'ytimg.com', 'googleusercontent.com', 'youtubei.googleapis.com', 'jnn-pa.googleapis.com')
 
     class CreationRH(RequestHandler):
@@ -142,17 +143,21 @@ def youtube_session(options=None, *, byte_limit=MAX_MEDIA):
                 headers = self._get_headers(request)
                 cookie_request = urllib.request.Request(request.url, headers=headers)
                 self._get_cookiejar(request).add_cookie_header(cookie_request)
-                headers.update(dict(cookie_request.header_items()))
+                headers = {k.lower(): v for k,v in headers.items()}
+                headers.update({k.lower():v for k,v in cookie_request.header_items()})
                 info = {}
                 try:
                     final, _, data = fetch(request.url, method=request.method, headers=headers, body=request.data,
-                        limit=self.remaining, allowed_hosts=allowed, response_info=info, deadline=self.deadline)
+                        limit=self.remaining, allowed_hosts=allowed, response_info=info, deadline=self.deadline, allow_http_errors=True)
                 except (ValueError, httpx.HTTPError) as error:
                     raise RequestError('A transferência YouTube foi recusada ou excedeu os limites.') from error
                 self.remaining -= len(data)
                 response_headers = {k: v for k, v in info['headers'].items() if k.lower() not in ('content-encoding', 'transfer-encoding', 'content-length')}
                 response_headers['Content-Length'] = str(len(data))
-                return Response(io.BytesIO(data), url=final, headers=response_headers, status=info['status'])
+                response = Response(io.BytesIO(data), url=final, headers=response_headers, status=info['status'])
+                if info['status'] >= 400:
+                    raise HTTPError(response)
+                return response
 
     options = options or {}
     ydl = media._ydl({**options, 'allowed_extractors': ['youtube', 'youtube:tab', 'youtube:search', 'youtube:search_url'],

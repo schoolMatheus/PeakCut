@@ -368,9 +368,10 @@ def migrate(legacy):
                                   'gainDb': max(-80, 20*math.log10(volume)) if volume else -80,
                                   'loop': bool(track.get('loop', False)),
                                   'fadeInFrames': min(3, duration), 'fadeOutFrames': min(6, duration)}]})
-    return {'schemaVersion': '2.0', 'format': {'durationInFrames': total, 'captionStyle': legacy.get('caption_style', 'segment_v1'),
+    from .creation_editorial import insert_meme
+    return insert_meme({'schemaVersion': '2.0', 'format': {'durationInFrames': total, 'captionStyle': legacy.get('caption_style', 'segment_v1'),
             'captionAppearance': legacy.get('caption_appearance')},
-            'assets': assets, 'tracks': tracks, 'transitions': transitions}
+            'assets': assets, 'tracks': tracks, 'transitions': transitions}, legacy.get('meme_insert'))
 
 
 def validate(timeline, folder, *, check_cancel=None):

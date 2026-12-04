@@ -85,6 +85,19 @@ class Gates(unittest.TestCase):
         preview['sha256']='different-preview'
         self.assertFalse(previews.reuse_caption_approval(p,preview))
 
+    def test_visual_invalidation_keeps_only_caption_content_approval(self):
+        p=self.caption_project();previews.approve_captions(p,'caption-hash')
+        signature=p['caption_content_approval']['signature']
+        creation.invalidate(p,4)
+        self.assertEqual(p['caption_content_approval']['signature'],signature)
+        self.assertNotIn('captions_preview',p)
+        timeline=copy.deepcopy(p['integrated'])
+        timeline['scenes'][0]['media']='assets/picture.png'
+        timeline['scenes'][0]['text']='A different visual headline'
+        self.assertEqual(previews.caption_content_signature(p,timeline),previews.caption_content_signature(p,p.get('caption_timeline',timeline)))
+        creation.invalidate(p,3)
+        self.assertNotIn('caption_content_approval',p)
+
     def test_caption_text_correction_preserves_narration_and_invalidates_old_preview(self):
         p=self.caption_project();voice=copy.deepcopy(p['single_narration']);approval=copy.deepcopy(p['narration_approval'])
         result={'edits':[{'scene_id':'CENA-001','word_index':1,'original':'céu','replacement':'mundo'}],'summary':'Palavra corrigida.'}
