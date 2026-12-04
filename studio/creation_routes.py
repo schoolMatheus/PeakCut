@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import uuid
 
-from fastapi import APIRouter, Body, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, File, HTTPException, UploadFile, Form
 from fastapi.responses import FileResponse
 
 from . import ai, config, ctx, creation
@@ -234,7 +234,7 @@ def install(app, quota, throttle):
             return guarded(creation.enqueue, cid, pid)
 
     @router.post('/projects/{cid}/{pid}/assets')
-    def asset_upload(cid: str, pid: str, file: UploadFile = File(...)):
+    def asset_upload(cid: str, pid: str, file: UploadFile = File(...), purpose: str = Form('')):
         with store.LOCK:
             mutate()
             project = guarded(store.get, cid, pid)
@@ -243,6 +243,8 @@ def install(app, quota, throttle):
             suffix = Path(file.filename or '').suffix.lower()
             if suffix not in ('.jpg', '.jpeg', '.png', '.webp', '.mp4', '.webm', '.mov', '.mp3', '.wav', '.ogg', '.flac'):
                 raise HTTPException(400, 'Envie uma imagem, vídeo ou áudio em formato compatível.')
+            if purpose == 'meme' and (not project.get('meme_request') or suffix not in ('.mp4', '.webm', '.mov')):
+                raise HTTPException(400, 'Envie um vídeo MP4, WEBM ou MOV para o meme solicitado.')
             relative = 'assets/uploads/' + uuid.uuid4().hex + suffix
             path = store.artifact(project, relative)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -269,6 +271,9 @@ def install(app, quota, throttle):
                 raise HTTPException(400, 'A mídia está inválida ou excede o tamanho permitido.') from None
             creation._register_media(project, [{'url': 'upload://' + path.stem, 'source': 'user',
                  'description': str(file.filename or '')[:160], 'kind': kind, 'usage': 'provided_by_user', 'path': relative}])
+            if purpose == 'meme':
+                project['meme_asset'] = project['media_catalog'][-1]['id']
+                project['message'] = 'Meme recebido. Clique em Retomar etapa para continuar.'
             store.save(project)
             return project['media_catalog'][-1]
 

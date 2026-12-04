@@ -20,6 +20,29 @@ def channel_profile():
 
 
 class CreationAPI(unittest.TestCase):
+    def test_meme_upload_binds_only_video_to_the_requested_project(self):
+        from studio import creation_render
+        with patch.object(config,'ACCOUNTS',False),patch.object(creation,'enqueue'),TestClient(server.app,base_url='http://localhost') as client:
+            headers={'Origin':'http://localhost'}
+            cid=client.post('/api/creators',json={'name':'Meme handoff'},headers=headers).json()['id']
+            client.put('/api/creation/profile/'+cid,json={'profile':channel_profile(),'complete':True},headers=headers)
+            response=client.post('/api/creation/projects',json={'creator':cid,'theme':'Meme'},headers=headers)
+            self.assertEqual(response.status_code,200,response.text)
+            pid=response.json()['id'];base=f'/api/creation/projects/{cid}/{pid}'
+            with ctx.as_user(auth.local_user().id):
+                p=store.get(cid,pid);p.update(stage=3,status='pending',meme_request={'scene_id':'CENA-002','excerpt':'Será?','emotion':'Doubt','context':'Uncertain claim'})
+                store.save(p)
+            bad=client.post(base+'/assets',data={'purpose':'meme'},files={'file':('still.png',b'not-a-video','image/png')},headers=headers)
+            self.assertEqual(bad.status_code,400)
+            with patch.object(creation_render,'validate_asset'),patch.object(creation_render,'audio_duration',return_value=2):
+                good=client.post(base+'/assets',data={'purpose':'meme'},files={'file':('reaction.mp4',b'test-video','video/mp4')},headers=headers)
+            self.assertEqual(good.status_code,200,good.text)
+            with ctx.as_user(auth.local_user().id):
+                p=store.get(cid,pid)
+                self.assertEqual(p['meme_asset'],good.json()['id'])
+                self.assertEqual(p['status'],'pending')
+                self.assertEqual(p['meme_request']['scene_id'],'CENA-002')
+
     def test_caption_review_actions_save_appearance_and_queue_correction(self):
         with patch.object(config,'ACCOUNTS',False),patch.object(creation,'enqueue'), \
              patch.object(creation.jobs,'submit_user') as submit,TestClient(server.app,base_url='http://localhost') as client:
@@ -27,17 +50,27 @@ class CreationAPI(unittest.TestCase):
             cid=client.post('/api/creators',json={'name':'Caption review'},headers=headers).json()['id']
             saved=client.put('/api/creation/profile/'+cid,json={'profile':channel_profile(),'complete':True},headers=headers)
             self.assertEqual(saved.status_code,200,saved.text)
-            response=client.post('/api/creation/projects',json={'creator':cid,'theme':'Caption review'},headers=headers)
+            initial_appearance={'ink':'#ffffff','accent':'#ff0000','outline':'#000000','size':120,'y':.6}
+            response=client.post('/api/creation/projects',json={'creator':cid,'theme':'Caption review','caption_appearance':initial_appearance},headers=headers)
             self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(response.json()['caption_appearance'],initial_appearance)
             pid=response.json()['id'];base=f'/api/creation/projects/{cid}/{pid}'
             with ctx.as_user(auth.local_user().id):
-                p=store.get(cid,pid);p.update(integrated={'scenes':[]},status='waiting_captions',stage=4)
+                p=store.get(cid,pid);p.update(integrated={'scenes':[]},status='waiting_captions',stage=4,
+                    script={'document':'Approved script'}, single_narration={'sha256':'approved-audio'},
+                    narration_approval={'sha256':'approved-audio'})
                 store.save(p)
             appearance={'ink':'#ffffff','accent':'#ff0000','outline':'#000000','size':120,'y':.6}
             bad=client.post(base+'/decision',json={'action':'preview_captions','style':'bounce','appearance':{**appearance,'y':2}},headers=headers)
             self.assertEqual(bad.status_code,400,bad.text)
             good=client.post(base+'/decision',json={'action':'preview_captions','style':'bounce','appearance':appearance},headers=headers)
             self.assertEqual(good.status_code,200,good.text)
+            with ctx.as_user(auth.local_user().id):
+                preserved=store.get(cid,pid)
+                self.assertEqual(preserved['stage'],4)
+                self.assertEqual(preserved['script'],{'document':'Approved script'})
+                self.assertEqual(preserved['single_narration'],{'sha256':'approved-audio'})
+                self.assertEqual(preserved['narration_approval'],{'sha256':'approved-audio'})
             self.assertEqual(client.get(base).json()['caption_appearance'],appearance)
             with ctx.as_user(auth.local_user().id):
                 p=store.get(cid,pid);p.update(status='waiting_captions',captions_preview={'sha256':'caption-hash'})

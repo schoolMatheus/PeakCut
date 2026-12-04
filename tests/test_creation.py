@@ -119,6 +119,22 @@ class Storage(unittest.TestCase):
         self.assertEqual(ask.call_args.args[1], 4)
         self.assertIn('render_failed', str(ask.call_args.kwargs))
 
+    def test_partial_repair_keeps_all_eight_scenes_in_order_and_voice(self):
+        from studio import creation
+        p=store.create(self.creator, {'theme':'Topic'})
+        scenes=[{'id':f'CENA-{i:03d}','text':'Original','template_id':'title_pop_v1','audio':f'audio/{i}.wav','duration':i,
+                 'caption':'Approved','captions':[],'timeline_start':i,'narration_plan':'Keep'} for i in range(1,9)]
+        p['integrated']={'scenes':scenes,'tracks':[{'kind':'music'}]}
+        with patch.object(creation,'ask',return_value={'document':'Repair','scenes':[
+            {'id':'CENA-008','text':'Fixed','duration':99,'audio':'wrong.wav'},
+            {'id':'CENA-001','text':'First'}]}):
+            creation.repair_render(p,{'code':'render_failed'})
+        self.assertEqual([v['id'] for v in p['integrated']['scenes']],[v['id'] for v in scenes])
+        self.assertEqual(p['integrated']['scenes'][-1]['audio'],'audio/8.wav')
+        self.assertEqual(p['integrated']['scenes'][-1]['duration'],8)
+        self.assertEqual(p['integrated']['scenes'][1],scenes[1])
+        self.assertEqual(p['integrated']['tracks'],[{'kind':'music'}])
+
     def test_projects_are_isolated_and_paths_cannot_escape(self):
         p = store.create(self.creator, {'theme': 'A factual topic', 'duration': 45})
         self.assertEqual(p['aspect'], '9:16')
@@ -181,6 +197,7 @@ class Storage(unittest.TestCase):
     def test_user_uploaded_media_selected_later_uses_local_file(self):
         from studio import creation
         p = store.create(self.creator, {'theme': 'Topic'})
+        p.pop('editorial_policy', None)  # Legacy projects may still use images.
         asset = store.artifact(p, 'assets/upload.jpg')
         asset.parent.mkdir(parents=True, exist_ok=True)
         from PIL import Image
@@ -436,6 +453,8 @@ class Workflow(unittest.TestCase):
             store.save_settings({'search': {'key': 'search-secret'}, 'voice': {'provider': 'openai', 'model': 'tts-test', 'voice': 'coral', 'key': 'voice-secret'},
                                  'review': {'provider': 'gemini', 'key': 'review-secret', 'model': 'review-test'}})
             p = store.create(cid, {'theme': 'Science', 'duration': 30})
+            p.pop('editorial_policy', None)  # Existing projects retain their approved editorial contract.
+            store.save(p)
             candidates = [{'url': f'https://example.com/source/{i}'} for i in range(20)]
             with patch.object(creation.ai, 'ready', return_value=True), patch.object(creation.ai, 'models', return_value=['test']), \
                  patch.object(creation.ai, 'call', side_effect=model), patch.object(creation.web, 'search_google', return_value=candidates), \

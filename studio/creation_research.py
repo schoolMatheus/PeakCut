@@ -23,6 +23,16 @@ def current(project):
                 project.get('research_review_document') == project.get('documents', {}).get(views.RESEARCH, {}).get('sha256'))
 
 
+def bound_to_script(project):
+    """A visual revision reuses the documented evidence that produced its script."""
+    fingerprint = project.get('research_review_fingerprint')
+    return bool(fingerprint and project.get('research_review') and
+                project.get('script_research_fingerprint') == fingerprint and
+                project.get('research_review_document_fingerprint') == fingerprint and
+                project.get('research_review_document') and
+                project['research_review_document'] == project.get('documents', {}).get(views.RESEARCH, {}).get('sha256'))
+
+
 def validate_review(project, answer):
     from . import creation as flow
     if not isinstance(answer, dict):

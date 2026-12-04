@@ -64,3 +64,6 @@ inclui o catálogo de capacidades reais, também acessível em `/api/creation/ca
 Instale as dependências e o navegador do Remotion antes de renderizar, conforme o
 guia. Recursos ausentes são pendências reais: a instalação de um pacote não concede
 capacidades adicionais ao agente. O schema da operação atual continua obrigatório.
+
+
+Novos projetos usam a política `context_video_v1`: pelo menos 60% do tempo real da timeline com clipes de contextualização, sem contar gameplay de fundo ou memes. As demais cenas também usam vídeo relacionado ao jogo, empresa ou criador. Ao terminar o roteiro, a produção solicita um meme curto com fala, emoção e contexto; aguarda o upload antes da narração. O arquivo recebido fica vinculado à cena solicitada. Se faltarem clipes ou cobertura, a montagem pausa em vez de substituir os vídeos por imagens. Projetos anteriores preservam seu contrato editorial e não são reescritos silenciosamente.

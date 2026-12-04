@@ -31,7 +31,12 @@ const submit=()=>listeners.submit({target:{id:'creation-new',querySelector:()=>(
  await change('creation-new-favorite','0');
  assert.equal(sent.length,0,'Selecting a favorite must not call a service');
  assert.deepEqual(JSON.parse(nodes['#creation-new-voice-json'].value),recipe);
+ const initialAppearance={ink:'#ffffff',accent:'#ff0000',outline:'#000000',size:110,y:.7};
+ await click('new-caption-custom-style');
+ assert.equal(styleEditors.at(-1).mode,'captions');
+ await styleEditors.at(-1).onSave(initialAppearance);
  await submit();
+ assert.deepEqual(JSON.parse(JSON.stringify(sent[0].body.caption_appearance)),initialAppearance);
  assert.deepEqual(JSON.parse(JSON.stringify(sent[0].body.voice_config)),recipe);
  assert.equal(sent[0].body.caption_style,'clean');
  assert.equal(sent[0].body.review_narration,true);assert.equal(sent[0].body.review_captions,true);
@@ -124,5 +129,10 @@ const submit=()=>listeners.submit({target:{id:'creation-new',querySelector:()=>(
  nodes['#creation-context']={value:'240000'};
  await click('save-favorite');
  assert.equal(sent.at(-1).body.voices.at(-1).use_speaker_boost,false,'Saving a favorite must preserve false controls');
+ project={...project,status:'pending',meme_request:{scene_id:'CENA-002',excerpt:'Será?',emotion:'Dúvida',context:'Reagir à incerteza da informação'},meme_asset:null};
+ context.window.PeakCutCreation.refresh([project]);
+ assert.match(nodes['#creation-project'].innerHTML,/Reagir à incerteza da informação/);
+ assert.match(nodes['#creation-project'].innerHTML,/data-purpose="meme"/);
+ assert.match(nodes['#creation-project'].innerHTML,/accept=".mp4,.webm,.mov"/);
  console.log('PASS voice recipe reuse, narration review hashes, secret rejection, native styles and caption preview approval');
 })().catch(error=>{console.error(error);process.exitCode=1;});

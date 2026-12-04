@@ -19,6 +19,7 @@ from studio import ai, config, ctx, creation, creation_store as store
 
 class GlobalReview(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(creation, 'announce'))
         self.temp = tempfile.TemporaryDirectory(prefix='pc-greview-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

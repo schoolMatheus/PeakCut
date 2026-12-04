@@ -72,6 +72,19 @@ class Gates(unittest.TestCase):
         p.update(status='waiting_captions',stage=4);store.save(p)
         return p
 
+    def test_identical_caption_preview_reuses_original_approval(self):
+        p=self.caption_project();preview=p['captions_preview']
+        sha=store.digest(preview['video_sha256']+preview['image_sha256']+preview['style'])
+        preview['sha256']=sha
+        p['captions_approval']={'sha256':sha,'identity':'previous-document','at':123}
+        voice=copy.deepcopy(p['single_narration'])
+        self.assertTrue(previews.reuse_caption_approval(p,preview))
+        self.assertEqual(p['captions_approval']['identity'],preview['identity'])
+        self.assertEqual(p['captions_approval']['at'],123)
+        self.assertEqual(p['single_narration'],voice)
+        preview['sha256']='different-preview'
+        self.assertFalse(previews.reuse_caption_approval(p,preview))
+
     def test_caption_text_correction_preserves_narration_and_invalidates_old_preview(self):
         p=self.caption_project();voice=copy.deepcopy(p['single_narration']);approval=copy.deepcopy(p['narration_approval'])
         result={'edits':[{'scene_id':'CENA-001','word_index':1,'original':'céu','replacement':'mundo'}],'summary':'Palavra corrigida.'}
@@ -248,8 +261,20 @@ class Gates(unittest.TestCase):
         p=self.generate();p.pop('single_narration')
         with self.assertRaises(ValueError):previews.approve_narration(p,p['narration_preview']['sha256'])
 
+    def test_meme_request_stops_before_speech_synthesis(self):
+        p=self.spoken_project()
+        p['meme_request']={'scene_id':'CENA-001','excerpt':'Será?','emotion':'dúvida','context':'Uncertain claim'}
+        store.save(p)
+        with patch.object(creation.ai,'creation_speech') as speech:
+            creation.run(p['creator'],p['id'])
+            speech.assert_not_called()
+        saved=store.get(p['creator'],p['id'])
+        self.assertEqual(saved['status'],'pending')
+        self.assertIn('meme',saved['message'])
+        self.assertEqual(saved['stage'],3)
+
     def test_caption_review_resume_preserves_selected_assets(self):
-        p=self.generate();previews.approve_narration(p,p['narration_preview']['sha256'])
+        p=self.generate();p.pop('editorial_policy',None);previews.approve_narration(p,p['narration_preview']['sha256'])
         seen=[]
         def choose(project,specification):
             seen.append(specification.get('media_id'))

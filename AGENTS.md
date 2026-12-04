@@ -69,6 +69,14 @@ are there, and only then offer to delete the old folder. Never delete anything w
 - **Pages** are plain HTML, CSS and JavaScript. Keep the existing palette, no shadows, and hover states that
   change colour only.
 - Comments and messages are written in plain language for people who do not program. Keep that tone.
+- **New video creations** require contextual moving footage for at least 60% of display time. Count the
+  union of actual timeline intervals, never scene counts or overlapping clips twice. Background gameplay
+  and memes do not count as contextual coverage. Keep the existing download/cut/render tools, record
+  provenance, and pause for missing media instead of substituting still images. After scripting, request
+  the user's short meme with the narrated excerpt, emotion and context before continuing to narration.
+- **Caption appearance changes** stay in montage/review. Preserve the script, narration file and narration
+  approval; do not regenerate research or speech just because creation instructions changed. Reuse the
+  documented research bound to that script. Content changes still require the appropriate earlier stage.
 - **Video creation text** uses only the short title and the main caption layer. Never generate an extra
   commentary box, black lower third or duplicate subtitles. Enforce `creation_policy.clean_text_layers`
   in the creation workflow, including resumed projects and automatic repairs; preserve narration and caption timing.

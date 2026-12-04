@@ -51,9 +51,9 @@ def _narration_identity(project):
     }, ensure_ascii=False, sort_keys=True))
 
 
-def present_narration(project):
+def present_narration(project, *, stage=3):
     engine = _engine()
-    engine.snapshot(project, 3, 'Preparar prévia real da narração integral, com pausas e receita de voz, para revisão humana antes de montar o vídeo.')
+    engine.snapshot(project, stage, 'Preparar prévia real da narração integral, com pausas e receita de voz, para revisão humana antes de montar o vídeo.')
     identity = _narration_identity(project)
     preview = project.get('narration_preview') or {}
     if preview.get('identity') != identity or not store.artifact(project, preview.get('audio', 'audio/missing.mp3')).is_file():
@@ -160,6 +160,7 @@ def prepare_captions(project, timeline):
         store.document(project, CAPTIONS_DOC, engine._json_doc(
             '# Prévia das legendas\nTrecho real em 9:16 e imagem renderizados com o mesmo modelo de legenda da exportação final. '
             'Aprovação humana ainda pendente.', preview))
+    reuse_caption_approval(project, preview)
     approved = project.get('captions_approval') or {}
     if approved.get('sha256') != preview['sha256'] or approved.get('identity') != identity:
         project.update(stage=4, status='waiting_captions', message='Confira as legendas. Você pode pedir uma correção no texto, ajustar o estilo ou aprovar para montar o piloto.')
@@ -167,6 +168,28 @@ def prepare_captions(project, timeline):
         return None
     _check_caption_files(project, preview)
     return prepared
+
+
+def reuse_caption_approval(project, preview):
+    """Carry the user's decision forward only for the exact same rendered preview."""
+    approved = project.get('captions_approval') or {}
+    if not approved.get('sha256') or approved['sha256'] != preview.get('sha256'):
+        return False
+    if preview.get('style') != project.get('caption_style'):
+        return False
+    _check_caption_files(project, preview)
+    engine = _engine()
+    actual = prompts.digest(''.join(engine._file_hash(store.artifact(project, preview[field]))
+                                   for field in ('video', 'image')) + preview['style'])
+    if actual != approved['sha256']:
+        return False
+    if approved.get('identity') != preview['identity']:
+        project['captions_approval'] = {**approved, 'identity': preview['identity']}
+        project['history'].append({'action': 'reuse_caption_approval', 'sha256': actual,
+                                   'previous_identity': approved.get('identity'), 'identity': preview['identity'],
+                                   'at': time.time()})
+        store.save(project)
+    return True
 
 
 def caption_correction_input(project, text, sha256, style):

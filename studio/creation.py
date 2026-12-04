@@ -11,6 +11,7 @@ import uuid
 from . import ai, config, creators, ctx, jobs, media, usage
 from . import creation_prompts as instructions, creation_store as store
 from . import creation_previews as previews
+from . import creation_editorial as editorial
 from .creation_policy import clean_text_layers
 from . import creation_web as web, creation_render as movie
 from . import creation_context as context_views, creation_research as evidence
@@ -48,7 +49,9 @@ SCENE = obj({'id': STR, 'description': STR, 'visual_query': STR, 'media_id': STR
              'overlays': arr(obj({'text': STR, 'template_id': STR, 'at': NUM, 'duration': NUM, 'x': NUM, 'y': NUM}))},
             ['id', 'description', 'visual_query', 'media_id', 'text', 'narration_plan', 'references', 'motion', 'transition', 'fit', 'duration'])
 TRACK = obj({'media_id': STR, 'query': STR, 'kind': STR, 'at': NUM, 'volume': NUM, 'duration': NUM, 'loop': BOOL})
-SCRIPT = obj({'document': STR, 'scenes': arr(SCENE), 'tracks': arr(TRACK)})
+SCENE['properties'].update(footage_role={'type':'STRING','enum':list(editorial.ROLES)}, context_reason=STR)
+SCRIPT = obj({'document': STR, 'scenes': arr(SCENE), 'tracks': arr(TRACK),
+              'meme_request': obj({'scene_id':STR,'excerpt':STR,'emotion':STR,'context':STR})}, ['document','scenes','tracks'])
 LINES = obj({'document': STR, 'lines': arr(obj({'id': STR, 'scene_id': STR, 'text': STR, 'direction': STR, 'pause_after': NUM}))})
 
 
@@ -70,7 +73,7 @@ def announce(project, message):
 
 def snapshot(project, stage, operation, extra=None):
     check(project)
-    if stage >= 2:
+    if stage >= 2 and not (stage >= 4 and evidence.bound_to_script(project)):
         require_research(project)
     docs = store.read_documents(project, INPUTS[stage])
     # A partial research/review and narration directions also travel on retries.
@@ -234,6 +237,10 @@ def script(project):
                  'transition cut, fade, crossfade ou slide_left; fit cover ou contain. '
                  'template_id somente title_pop_v1 para o título curto. '
                  'transition_duration em segundos (até 2); original_volume de 0 a 1, mudo por padrão. '
+                 'REGRA EDITORIAL: no mínimo 60% da duração deve usar clipes contextuais de outros criadores, diretamente relacionados à fala. '
+                 'Em cada cena, indicar footage_role context, gameplay, creator ou meme e context_reason explicando a conexão. '
+                 'Nos demais trechos, gameplay do jogo citado; se empresa, jogos famosos dela; se criador, gameplay ou vídeo viral dele. '
+                 'Reservar uma cena de até 3 segundos e fala curta para meme de emoção coerente. Retornar meme_request com scene_id CENA-NNN, excerpt, emotion e context para solicitar o arquivo ao usuário. '
                  'overlays deve ser uma lista vazia: não criar caixas de comentário, faixas pretas, '
                  'legendas duplicadas ou textos explicativos sobre a imagem. Usar somente título curto e legenda principal. '
                  'Não solicitar comandos de shell. media_id deve existir no catálogo ou ser vazio com visual_query específico. '
@@ -258,6 +265,7 @@ def script(project):
         scene['start'] = store.number(scene.get('start', 0), 0, 86400, 'Início da mídia')
         scene['focus_x'] = store.number(scene.get('focus_x', .5), 0, 1, 'Foco horizontal')
         scene['focus_y'] = store.number(scene.get('focus_y', .5), 0, 1, 'Foco vertical')
+    editorial.plan(project, result)
     project['script'] = result
     project['script_fingerprint'] = instructions.digest(json.dumps(result, ensure_ascii=False, sort_keys=True))
     store.document(project, S, _json_doc('# Roteiro audiovisual\n\nFormato: 9:16; final: 1080×1920, 30 fps. Tempos estimados.\n\n' + result['document'],
@@ -288,6 +296,8 @@ def review_media(project, stage, path, expected):
     while offset < duration - .01:
         check(project)
         length = min(25, duration - offset)
+        announce(project, f'Revisão automática pela IA: trecho {int(offset // 25) + 1} de {int((duration + 24.999) // 25)}. '
+                 'Aguarde; nenhuma ação é necessária agora.')
         operation = ('Revisar imagem e áudio do vídeo' if video else 'Revisar a narração') + f' de {offset:.3f}s a {offset+length:.3f}s. '
         operation += 'Examinar o conteúdo real inteiro desta parte. Retornar JSON {ok:boolean,issues:[string],summary:string}. '
         operation += 'Relatar falhas concretas de fala, pronúncia, sincronização, enquadramento, legibilidade, conteúdo ou mixagem. '
@@ -359,17 +369,19 @@ def narration(project):
 
 def choose_asset(project, specification, kind='image'):
     catalog = project.setdefault('media_catalog', [])
-    chosen = next((v for v in catalog if v['id'] == specification.get('media_id')), None)
-    if chosen and not (chosen.get('kind', 'image') in ('image', 'video') if kind == 'image' else chosen.get('kind') == 'audio'):
+    required_video = kind == 'image' and editorial.active(project)
+    requested_id = project.get('meme_asset') if required_video and specification.get('id') == (project.get('meme_request') or {}).get('scene_id') else specification.get('media_id')
+    chosen = next((v for v in catalog if v['id'] == requested_id), None)
+    if chosen and not (chosen.get('kind', 'image') in (('video',) if required_video else ('image', 'video')) if kind == 'image' else chosen.get('kind') == 'audio'):
         chosen = None
     if chosen and chosen.get('path') and store.artifact(project, chosen['path']).is_file():
         return chosen
     query = specification.get('visual_query') or specification.get('query') or specification.get('description') or project['theme']
-    options = [v for v in catalog if (v.get('kind', 'image') in ('image', 'video') if kind == 'image' else v.get('kind') == 'audio')]
-    if kind == 'image' and not chosen and not any(v.get('kind') == 'video' for v in options):
+    options = [v for v in catalog if (v.get('kind', 'image') in (('video',) if required_video else ('image', 'video')) if kind == 'image' else v.get('kind') == 'audio')]
+    if kind == 'image' and not chosen and (required_video or not any(v.get('kind') == 'video' for v in options)):
         youtube_results(project, query)
-        options = [v for v in catalog if v.get('kind', 'image') in ('image', 'video')]
-    if not chosen and len(options) < 3:
+        options = [v for v in catalog if v.get('kind', 'image') in (('video',) if required_video else ('image', 'video'))]
+    if not chosen and len(options) < 3 and not required_video:
         candidates = web.search_google(query, store.settings()['search'], images=kind == 'image')
         if kind != 'image':
             candidates = [{'url': v['url'], 'source': v['url'], 'description': v.get('title', ''), 'kind': 'audio'}
@@ -381,7 +393,7 @@ def choose_asset(project, specification, kind='image'):
                 _register_media(project, web.search_commons('instrumental music', kind='audio'))
         except Exception:
             pass
-        options = [v for v in catalog if (v.get('kind', 'image') in ('image', 'video') if kind == 'image' else v.get('kind') == 'audio')]
+        options = [v for v in catalog if (v.get('kind', 'image') in (('video',) if required_video else ('image', 'video')) if kind == 'image' else v.get('kind') == 'audio')]
     failed = []
     for attempt in range(4):
         if chosen is None or chosen['id'] in failed:
@@ -390,7 +402,7 @@ def choose_asset(project, specification, kind='image'):
                 raise store.Pending('Não foi possível obter uma mídia adequada para: ' + query[:150] + '. Envie uma mídia ao projeto ou refine a pesquisa.')
             selected = ask(project, 4, 'Selecionar mídia adequada à cena/faixa. Respeitar contexto e condições identificadas. '
                            'Para cenas visuais, preferir um trecho de vídeo relevante de outro criador quando disponível; '
-                           'usar imagem ou gráfico se for mais adequado ao conteúdo. Não inventar autoria nem inspeção do vídeo. '
+                           'não usar imagem ou gráfico quando a política editorial exigir clipe em movimento. Não inventar autoria nem inspeção do vídeo. '
                            'Não tratar uso não verificado como licença. Retornar um media_id existente nas opções.',
                            obj({'media_id': STR, 'reason': STR}), {'specification': specification, 'options': available})
             chosen = next((v for v in available if v['id'] == selected.get('media_id')), None)
@@ -429,23 +441,44 @@ def render_progress(project):
         last[:] = [now, phase]
         project['render_progress'] = {**event, 'stage': project['stage'], 'revision': project['revision']}
         project['message'] = f"{labels.get(phase, phase)} · {round(event['progress'] * 100)}%"
+        if phase == 'complete':
+            project['message'] = 'Render concluído. A produção continua com a verificação e a revisão automática. Aguarde.'
         store.save(project)
     return update
 
 
 def repair_render(project, issue):
-    fixed = ask(project, 4, 'Corrigir os erros concretos de validação, renderização ou revisão em render_issue. '
-                'Alterar somente parâmetros suportados, enquadramento, textos visuais, mídias e trilha. '
-                'Preservar IDs, fatos e áudio narrado. Não gerar código nem alegar corrigir voz com imagem.',
-                SCRIPT, extra={'current': project['integrated'], 'render_issue': issue,
-                               'media_catalog': project.get('media_catalog', [])})
-    previous = {v['id']: v for v in project['integrated']['scenes']}
-    if {v.get('id') for v in fixed.get('scenes', [])} != set(previous):
-        raise store.Pending('A correção mudou as cenas narradas. Refaça o roteiro antes de continuar.')
-    for scene in fixed['scenes']:
-        for field in ('audio', 'duration', 'caption', 'captions', 'timeline_start'):
-            scene[field] = previous[scene['id']][field]
-    project['integrated'].update(scenes=fixed['scenes'], tracks=fixed.get('tracks', []))
+    # A repair is a set of visual patches, never a replacement for narrated scenes.
+    original = project['integrated']
+    previous = {v['id']: v for v in original['scenes']}
+    editable = ('description', 'visual_query', 'media_id', 'text', 'motion', 'transition',
+                'fit', 'start', 'focus_x', 'focus_y', 'template_id', 'transition_duration',
+                'original_volume', 'text_x', 'text_y')
+    fields = {key: SCENE['properties'][key] for key in editable}
+    fields['id'] = {'type': 'STRING', 'enum': list(previous)}
+    schema = obj({'document': STR, 'scenes': arr(obj(fields, ['id'])), 'tracks': arr(TRACK)}, ['document', 'scenes'])
+    announce(project, 'Corrigindo os problemas da revisão, preservando as cenas e a narração aprovada.')
+    for attempt in range(2):
+        fixed = ask(project, 4, 'Corrigir os erros concretos de validação, renderização ou revisão em render_issue. '
+                    'Retornar somente ajustes visuais para IDs existentes em current. Não criar, remover ou renomear cenas. '
+                    'Cenas omitidas permanecem intactas. Preservar ordem, duração, fatos, legendas e áudio narrado. '
+                    'Não gerar código nem alegar corrigir voz com imagem.', schema,
+                    extra={'current': original, 'render_issue': issue, 'allowed_scene_ids': list(previous),
+                           'media_catalog': project.get('media_catalog', [])})
+        patches = fixed.get('scenes', [])
+        ids = [v.get('id') for v in patches]
+        if len(ids) == len(set(ids)) and all(ident in previous for ident in ids):
+            break
+    else:
+        raise store.Pending('A IA devolveu ajustes com cenas inválidas. As cenas e a narração aprovada foram preservadas. '
+                            'Clique em Retomar etapa para tentar novamente a montagem; não é necessário refazer o roteiro.')
+    updated = copy.deepcopy(original)
+    by_id = {v['id']: v for v in updated['scenes']}
+    for patch in patches:
+        by_id[patch['id']].update({key: value for key, value in patch.items() if key in editable})
+    if 'tracks' in fixed:
+        updated['tracks'] = fixed['tracks']
+    project['integrated'] = clean_text_layers(updated)
     store.document(project, I, _json_doc(fixed['document'], project['integrated']))
     project['history'].append({'action': 'automatic_pilot_repair', 'revision': project['revision'],
                                'code': issue.get('code'), 'at': time.time()})
@@ -453,7 +486,7 @@ def repair_render(project, issue):
 
 
 def pilot(project, repair_attempt=0):
-    if project.get('review_narration', False) and not previews.present_narration(project):
+    if project.get('review_narration', False) and not previews.present_narration(project, stage=4):
         return
     from . import creation_narration
     creation_narration.ensure_aligned(project)
@@ -478,6 +511,9 @@ def pilot(project, repair_attempt=0):
     if project['integrated'] != before_selection:
         store.document(project, I, _json_doc('# Roteiro integrado — mídias selecionadas\nFormato 9:16. '
                        'As mídias locais e seus identificadores são preservados nas retomadas e nas prévias.', project['integrated']))
+    if editorial.active(project):
+        from .creation_timeline import migrate
+        editorial.coverage(project, migrate(timeline))
     timeline = previews.prepare_captions(project, timeline)
     if timeline is None:
         return
@@ -488,6 +524,7 @@ def pilot(project, repair_attempt=0):
             raise store.Pending('A correção da timeline não resolveu o problema: ' + str(error)) from None
         repair_render(project, {'code': 'timeline_invalid', 'message': str(error)})
         return pilot(project, repair_attempt=1)
+    editorial.coverage(project, timeline)
     project['revision'] += 1
     record_footage(project, timeline)
     project['approved_revision'] = None
@@ -506,6 +543,7 @@ def pilot(project, repair_attempt=0):
             raise store.Pending('O render continua com problemas após uma correção: ' + str(error)) from None
         repair_render(project, {'code': 'render_failed', 'message': str(error)})
         return pilot(project, repair_attempt=1)
+    announce(project, 'Verificando o arquivo do piloto antes da revisão automática. Aguarde.')
     technical = movie.inspect(output)
     report = review_media(project, 4, output, {'timeline': timeline, 'revision': revision})
     project['metrics'].append({'stage': 4, 'operation': 'render_pilot', 'seconds': round(time.perf_counter()-began, 3),
@@ -546,8 +584,10 @@ def apply_visual_changes(project, changes):
         raise store.Pending('A revisão mudou a estrutura de cenas. Refaça o roteiro para manter a sincronização.')
     for scene in updated['scenes']:
         original = existing[scene['id']]
-        for field in ('audio', 'duration', 'caption', 'captions', 'timeline_start'):
-            scene[field] = original[field]
+        for field in ('audio', 'duration', 'caption', 'captions', 'timeline_start', 'footage_role', 'context_reason'):
+
+            if field in original:
+                scene[field] = original[field]
         scene['start'] = store.number(scene.get('start', original.get('start', 0)), 0, 86400, 'Início da mídia')
         scene['focus_x'] = store.number(scene.get('focus_x', original.get('focus_x', .5)), 0, 1, 'Foco horizontal')
         scene['focus_y'] = store.number(scene.get('focus_y', original.get('focus_y', .5)), 0, 1, 'Foco vertical')
@@ -639,12 +679,14 @@ def finalize(project):
         raise store.Pending('É necessário aprovar a versão atual do piloto antes da exportação final.')
     if movie.identity(project['timeline'], store.folder(project)) != project.get('approved_identity'):
         raise store.Pending('A timeline, as mídias ou os templates foram alterados após a aprovação. Refaça e aprove o piloto.')
+    editorial.coverage(project, project['timeline'])
     announce(project, 'Exportando o vídeo final em 1080×1920 e verificando imagem e áudio.')
     snapshot(project, 5, 'Renderizar a timeline aprovada em 9:16, sem mudanças editoriais.', {'timeline': project['timeline']})
     relative = f"renders/final-r{project['revision']:04d}.mp4"
     path = store.artifact(project, relative)
     rendered = movie.render(project['timeline'], store.folder(project), path, height=1920,
                            check_cancel=lambda: check(project), on_progress=render_progress(project))
+    announce(project, 'Verificando o arquivo final antes da revisão automática. Aguarde.')
     technical = movie.inspect(path)
     report = review_media(project, 5, path, {'timeline': project['timeline'], 'revision': project['revision']})
     if not report['ok']:
@@ -688,7 +730,12 @@ def run(cid, pid, *, niche=False):
         while project['status'] == 'running':
             check(project)
             stage = project['stage']
-            if stage >= 2 and not evidence.current(project):
+            if stage >= 3 and editorial.meme_pending(project):
+                project.update(status='pending', message='Envie o meme solicitado para a transição do roteiro. A narração e a montagem aguardam esse arquivo.')
+                store.save(project)
+                break
+            visual_revision = stage >= 4 and evidence.bound_to_script(project)
+            if stage >= 2 and not visual_revision and not evidence.current(project):
                 evidence.research(project, advance=False)
             if stage >= 3 and project.get('script_research_fingerprint') != project.get('research_review_fingerprint'):
                 # This binding also survives a stop between evidence review and script rebuilding.

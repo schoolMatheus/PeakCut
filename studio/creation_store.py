@@ -156,6 +156,8 @@ def create(cid, body):
         if flag in body and type(body[flag]) is not bool:
             raise ValueError('A opção de revisão deve ser sim ou não.')
     voice = clean_recipe(body['voice_config']) if body.get('voice_config') is not None else None
+    from .creation_timeline import CaptionAppearance
+    appearance = CaptionAppearance.model_validate(body['caption_appearance']).model_dump() if body.get('caption_appearance') is not None else None
     if voice is None and defaults:
         from .creation_profile import voice_recipe
         voice = voice_recipe(defaults, settings()['voice'])
@@ -166,7 +168,8 @@ def create(cid, body):
                'created': time.time(), 'stage': 1, 'status': 'ready' if preferences.get('confirmed') else 'waiting_niche',
                'message': '', 'documents': {}, 'history': [], 'feedback': [], 'artifacts': {},
                'metrics': [], 'revision': 0, 'approved_revision': None, 'allow_fewer': False,
-               'voice_config': voice,
+               'voice_config': voice, 'editorial_policy': 'context_video_v1',
+               'caption_appearance': appearance,
                'caption_style': style, 'review_narration': body.get('review_narration', defaults.get('review_narration', True)),
                'review_captions': body.get('review_captions', defaults.get('review_captions', True))}
     folder(project).mkdir(parents=True, exist_ok=False)
@@ -233,7 +236,7 @@ def public(project):
             'status', 'message', 'documents', 'revision', 'approved_revision', 'artifacts', 'questions',
             'source_count', 'feedback', 'metrics', 'history', 'niche_proposal', 'voice_config', 'caption_style',
             'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval',
-            'caption_appearance', 'caption_correction_message')
+            'caption_appearance', 'caption_correction_message', 'editorial_policy', 'meme_request', 'meme_asset', 'footage_coverage')
     result = {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
     reports = project.get('single_narration', {}).get('review', {}).get('parts', [])
     if reports:

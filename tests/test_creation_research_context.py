@@ -217,6 +217,25 @@ class ResearchContext(unittest.TestCase):
             creation.run(p['creator'], p['id'])
         self.assertEqual(visited, ['script'])
 
+    def test_color_preview_preserves_script_and_voice_after_instruction_update(self):
+        from creation_fixtures import bind_review
+        from studio import creation_research as research
+        p = self.p
+        store.document(p, creation.R, '# Approved research')
+        bind_review(p)
+        p.update(stage=4, status='ready', script_research_fingerprint=p['research_review_fingerprint'],
+                 narration={'lines': [{'text': 'Approved voice'}]}, single_narration={'sha256': 'approved-audio'})
+        store.save(p)
+        visited=[]
+        def pilot(project):
+            visited.append('pilot'); project['status']='waiting_captions'
+        with patch.object(research,'current',return_value=False), patch.object(research,'research',side_effect=AssertionError('Research repeated')), patch.object(creation,'snapshot'), patch.object(creation,'pilot',side_effect=pilot):
+            creation.run(p['creator'],p['id'])
+        saved=store.get(p['creator'],p['id'])
+        self.assertEqual(visited,['pilot'])
+        self.assertEqual(saved['single_narration'],p['single_narration'])
+        self.assertEqual(saved['stage'],4)
+
     def test_source_collection_stops_at_the_saved_budget_for_each_round(self):
         p = self.p; p['sources'] = []
         reviews = []

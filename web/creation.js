@@ -2,7 +2,7 @@
 window.PeakCutCreation = (() => {
   const C = {cid:"", pid:"", project:null, projects:[], memory:null, settings:null, voiceDrafts:{},
     projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:"", drafts:{}, uploadedMedia:{}, uploadingMedia:{}, uploadErrors:{}, loadEpoch:0, section:"new",
-    newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",reviewNarration:true,reviewCaptions:true,newTouched:{},setupOpenedFor:'',reviewDrafts:{},captionDrafts:{},captionReviewKey:"",captionReviewStyle:""};
+    newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",newCaptionAppearance:null,reviewNarration:true,reviewCaptions:true,newTouched:{},setupOpenedFor:'',reviewDrafts:{},captionDrafts:{},captionReviewKey:"",captionReviewStyle:""};
   const sections={new:"Novo vídeo",projects:"Projetos",setup:"Configurações de criação",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
   const voiceFields=['provider','model','voice','speed','direction','stability','similarity_boost','style','use_speaker_boost','request_config'];
   const captionStyles=['bounce','hype','clean'];
@@ -28,12 +28,12 @@ window.PeakCutCreation = (() => {
     return p.status==='pending'&&/Envie uma mídia ao projeto|Envie uma alternativa e retome a montagem/.test(p.message||'');
   }
 
-  function mediaUpload() {
+  function mediaUpload(purpose='') {
     const key=`${C.cid}:${C.pid}`,uploaded=C.uploadedMedia[key],sending=C.uploadingMedia[key],error=C.uploadErrors[key];
     const status=sending?`Enviando ${esc(sending)}…`:error?esc(error):uploaded?`Arquivo recebido: <b>${esc(uploaded)}</b>. Clique em <b>Retomar etapa</b> para continuar com a mídia disponível.`:'';
-    return `<div class="creation-upload"><input type="file" id="creation-asset" data-cid="${esc(C.cid)}" data-pid="${esc(C.pid)}" accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.mov,.mp3,.wav,.ogg,.flac" hidden>
-      ${button('upload',sending?'Enviando mídia…':'Adicionar mídia ao projeto',sending?'disabled':'')}
-      <p class="help">Imagens, vídeos e áudios, até 100 MB ou o limite do servidor. Para adicionar uma trilha, escolha um áudio MP3, WAV, OGG ou FLAC.</p>
+    return `<div class="creation-upload"><input type="file" id="creation-asset" data-cid="${esc(C.cid)}" data-pid="${esc(C.pid)}" data-purpose="${purpose}" accept="${purpose==='meme'?'.mp4,.webm,.mov':'.jpg,.jpeg,.png,.webp,.mp4,.webm,.mov,.mp3,.wav,.ogg,.flac'}" hidden>
+      ${button('upload',sending?'Enviando mídia…':purpose==='meme'?'Enviar meme solicitado':'Adicionar mídia ao projeto',sending?'disabled':'')}
+      <p class="help">${purpose==='meme'?'Envie o vídeo do meme em MP4, WEBM ou MOV, até 100 MB ou o limite do servidor. O PeakCut usará um recorte curto na cena indicada.':'Imagens, vídeos e áudios, até 100 MB ou o limite do servidor. Para adicionar uma trilha, escolha um áudio MP3, WAV, OGG ou FLAC.'}</p>
       <p id="creation-upload-status" class="help" role="status">${status}</p></div>`;
   }
 
@@ -42,7 +42,7 @@ window.PeakCutCreation = (() => {
     if(input.dataset?.cid&&(input.dataset.cid!==C.cid||input.dataset.pid!==C.pid))return;
     const cid=C.cid,pid=C.pid,key=`${cid}:${pid}`,selected=input.files[0];
     if(C.uploadingMedia[key])return;
-    const url=base()+'/assets',data=new FormData();data.append('file',selected);
+    const url=base()+'/assets',data=new FormData();data.append('file',selected);if(input.dataset?.purpose)data.append('purpose',input.dataset.purpose);
     C.uploadingMedia[key]=selected.name;delete C.uploadErrors[key];
     C.projectStamp='';drawProject();
     try {
@@ -62,7 +62,10 @@ window.PeakCutCreation = (() => {
     if(p.status!=='pending')return '';
     let reason=esc(p.message||'A etapa precisa de um ajuste para continuar.');
     let solution='<p>Resolva o motivo indicado acima e clique em <b>Retomar etapa</b> para continuar a produção.</p>';
-    if(mediaPause(p)){
+    if(p.meme_request&&!p.meme_asset){
+      const meme=p.meme_request;reason='O roteiro está pronto. Envie um meme para a transição abaixo.';
+      solution=`<p><b>Fala:</b> ${esc(meme.excerpt)}</p><p><b>Emoção:</b> ${esc(meme.emotion)}</p><p><b>Contexto:</b> ${esc(meme.context)}</p><p>Envie um vídeo curto em MP4, WEBM ou MOV que combine com esse contexto. Depois, clique em <b>Retomar etapa</b>.</p>${mediaUpload('meme')}`;
+    } else if(mediaPause(p)){
       solution=`<ol><li>Clique em <b>Adicionar mídia ao projeto</b> e selecione o arquivo.</li><li>O envio começa após a seleção. Aguarde a confirmação.</li><li>Clique em <b>Retomar etapa</b> para continuar a montagem.</li></ol>${mediaUpload()}`;
     } else if(reviewSetupPause(p)){
       const review=C.settings?.review||{},missing=missingReviewSettings(),global=(review.provider||'global')==='global';
@@ -105,7 +108,7 @@ window.PeakCutCreation = (() => {
       let index=-1;try{const recipe=parseRecipe(C.newVoiceJSON,true);if(recipe)index=(C.memory.voices||[]).findIndex(v=>sameRecipe(favoriteRecipe(v),recipe));}catch{}
       C.newFavorite=index>=0?String(index):'';
     }
-    if(target)target.innerHTML=`<label class="f">Voz favorita<select id="creation-new-favorite">${favoriteOptions(C.newFavorite,C.memory?.creation_profile?.completed?'Usar o perfil de voz do canal':'Usar a configuração atual')}</select></label>
+    if(target)target.innerHTML=`<label class="f">Usar voz favorita<select id="creation-new-favorite">${favoriteOptions(C.newFavorite,C.memory?.creation_profile?.completed?'Usar o perfil de voz do canal':'Usar a configuração atual')}</select></label>
       <details><summary>Configuração avançada da voz em JSON (opcional)</summary><p class="help">Preencha somente para ajustar os parâmetros deste vídeo, sem chaves API. Vazio usa o perfil do canal, uma voz favorita selecionada ou o serviço configurado.</p><label class="f">JSON da voz (opcional)<textarea id="creation-new-voice-json" data-creation-draft="newVoiceJSON" rows="7" spellcheck="false">${esc(C.newVoiceJSON)}</textarea></label></details>`;
     const captions=document.querySelector('#creation-new-captions');if(captions)captions.innerHTML=captionChoices(C.captionStyle,'new');
   }
@@ -116,9 +119,9 @@ window.PeakCutCreation = (() => {
     C.loadEpoch++;
     if(!S.creators.some(c=>c.id===cid)){panel.innerHTML='<p class="help">Abra um canal existente para criar vídeos.</p>';return;}
     if(C.cid!==cid){
-      if(C.cid)C.drafts[C.cid]={pid:C.pid,theme:C.theme,duration:C.duration,references:C.references,brief:C.brief,feedback:C.feedback,section:C.section,newVoiceJSON:C.newVoiceJSON,newFavorite:C.newFavorite,captionStyle:C.captionStyle,reviewNarration:C.reviewNarration,reviewCaptions:C.reviewCaptions,newTouched:C.newTouched};
+      if(C.cid)C.drafts[C.cid]={pid:C.pid,theme:C.theme,duration:C.duration,references:C.references,brief:C.brief,feedback:C.feedback,section:C.section,newVoiceJSON:C.newVoiceJSON,newFavorite:C.newFavorite,captionStyle:C.captionStyle,newCaptionAppearance:C.newCaptionAppearance,reviewNarration:C.reviewNarration,reviewCaptions:C.reviewCaptions,newTouched:C.newTouched};
       const style=S.creators.find(c=>c.id===cid)?.style;
-      Object.assign(C,{cid,pid:"",project:null,projects:[],memory:null,theme:"",duration:60,references:"",brief:"",feedback:"",section:"new",newVoiceJSON:'',newFavorite:'',captionStyle:captionStyles.includes(style)?style:'bounce',reviewNarration:true,reviewCaptions:true,newTouched:{}},C.drafts[cid]||{});
+      Object.assign(C,{cid,pid:"",project:null,projects:[],memory:null,theme:"",duration:60,references:"",brief:"",feedback:"",section:"new",newVoiceJSON:'',newFavorite:'',captionStyle:captionStyles.includes(style)?style:'bounce',newCaptionAppearance:null,reviewNarration:true,reviewCaptions:true,newTouched:{}},C.drafts[cid]||{});
     }
     panel.innerHTML = `<div class="creation-workspace">
       <nav class="creation-submenu" aria-label="Opções de criação do vídeo">${Object.entries(sections).map(([key,label])=>button('section',label,`data-section="${key}" aria-controls="creation-pane-${key}" aria-pressed="false"`)).join('')}</nav>
@@ -131,7 +134,7 @@ window.PeakCutCreation = (() => {
       <label class="f">Orientações para este vídeo<textarea id="creation-brief" data-creation-draft="brief" rows="2" placeholder="Público, abordagem ou uma preferência específica.">${esc(C.brief)}</textarea></label>
       <div id="creation-new-voice-controls" class="creation-voice-controls"></div>
       <label><input type="checkbox" id="creation-review-narration" data-creation-draft="reviewNarration" ${C.reviewNarration?'checked':''}> Ouvir e aprovar a narração antes da montagem</label>
-      <div><p id="creation-caption-label">Estilo de legenda</p><div id="creation-new-captions"></div></div>
+      <div><p id="creation-caption-label">Estilo e cores da legenda</p><div id="creation-new-captions"></div><div class="row creation-caption-custom-style">${button('new-caption-custom-style','Escolher cores e estilo')}</div></div>
       <label><input type="checkbox" id="creation-review-captions" data-creation-draft="reviewCaptions" ${C.reviewCaptions?'checked':''}> Validar uma prévia das legendas antes do piloto</label>
       <button class="btn primary" type="submit">Criar vídeo</button></form>
       </section>
@@ -178,7 +181,7 @@ window.PeakCutCreation = (() => {
     target.innerHTML=`<div class="creation-progress-heading"><span>${p?esc(p.theme):'Progresso da criação'}</span><strong>${percent}%</strong></div>
       <div class="creation-meter" role="progressbar" aria-label="Progresso da criação do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${esc(percent+'% · '+detail)}"><span style="width:${percent}%"></span></div>
       <ol class="creation-timeline" aria-label="Etapas da criação do vídeo">${timeline}</ol>
-      <p class="help">${esc(detail)}</p><p class="help creation-progress-note">Avanço por etapas concluídas; não representa o tempo restante.</p>`;
+      <p class="help">${esc(detail)}</p>${p&&projectBusy(p)?`<p class="help" role="status">${esc(p.message||'Produção em andamento.')} ${p.status==='cancelling'?'Aguarde a interrupção.':'Aguarde; nenhuma ação é necessária agora.'}</p>`:''}`;
   }
 
   async function load() {
@@ -390,14 +393,14 @@ window.PeakCutCreation = (() => {
     if(p.status!=='waiting_narration')return `<details><summary>Ouvir narração</summary>${audio}</details>`;
     const key=narrationKey();
     if(C.reviewDrafts[key]===undefined)C.reviewDrafts[key]=recipeText(preview.voice_config||p.voice_config||{});
-    return `<section class="creation-review-preview"><h3>Revise a narração antes da montagem</h3><p class="help">Ouça a narração inteira e confira a voz, o ritmo e a pronúncia. A montagem aguarda sua aprovação.</p>${preview.policy==='single_request_v1'?'<p class="help">Uma única requisição, uma só voz e um áudio contínuo para o vídeo inteiro.</p>':''}${audio}
+    return `<section class="creation-review-preview"><h3>Revise a narração antes da montagem</h3><p class="help">Ouça a narração inteira e confira a voz, o ritmo e a pronúncia. A montagem aguarda sua aprovação.</p>${audio}
       ${p.narration_review?.methods?.includes('transcript_and_measurements')?'<p class="help">A revisão automática usou a transcrição e medições do áudio. Timbre e entonação precisam ser conferidos ao ouvir esta prévia.</p>':''}
       <label class="f">Voz favorita<select id="creation-review-favorite">${favoriteOptions('','Configuração desta prévia')}</select></label>
       <details><summary>Configuração desta voz em JSON</summary><label class="f">JSON usado para gerar a voz<textarea id="creation-review-voice-json" rows="8" spellcheck="false">${esc(C.reviewDrafts[key])}</textarea></label><p class="help">A prévia acima foi gerada com a configuração registrada. Depois de alterar a voz ou o JSON, gere uma nova prévia para ouvi-la.</p></details>
       <p class="help" id="creation-voice-review-status" role="status"></p>
       <label><input type="checkbox" id="creation-save-approved-voice"> Salvar esta voz e suas configurações nas favoritas do canal</label>
       <label class="f">Nome da voz favorita<input id="creation-approved-voice-name" maxlength="160" placeholder="Por exemplo: narração calma de ciência"></label>
-      <div class="row">${button('retry-narration','Gerar nova prévia da narração')}${button('approve-narration','Aprovar narração e continuar','',true)}</div></section>`;
+      <div class="row creation-narration-actions">${button('retry-narration','Gerar nova prévia da narração')}${button('approve-narration','Aprovar narração e continuar','',true)}</div></section>`;
   }
   function updateNarrationApproval() {
     const p=C.project;if(p?.status!=='waiting_narration')return;
@@ -535,6 +538,14 @@ window.PeakCutCreation = (() => {
       return decision('approve_narration',{sha256:preview.sha256,save_favorite:document.querySelector('#creation-save-approved-voice')?.checked===true,name:document.querySelector('#creation-approved-voice-name')?.value.trim()||''});
     }
     if(action==='retry-narration')return decision('retry_narration',{voice_config:parseRecipe(document.querySelector('#creation-review-voice-json')?.value??C.reviewDrafts[narrationKey()])});
+    if(action==='new-caption-custom-style'){
+      const cid=C.cid;
+      return openInteractionStyles(cid,{mode:'captions',appearance:C.newCaptionAppearance,preset:C.captionStyle,onSave:async appearance=>{
+        if(C.cid!==cid)return;
+        C.newCaptionAppearance=appearance;C.newTouched.newCaptionAppearance=true;
+        toast('Cores e estilo definidos para este vídeo.','ok');
+      }});
+    }
     if(action==='caption-custom-style'){
       if(C.project?.status!=='waiting_captions')return;
       const cid=C.cid,pid=C.pid,key=captionKey(),draft=captionDraft();
@@ -629,7 +640,7 @@ window.PeakCutCreation = (() => {
     try {
       if(event.target.id==="creation-narration-settings"){await saveNarrationSettings();await mountNarrationSettings(document.querySelector("#narration-settings"));toast("Configuração de narração salva.","ok");}
       else if(event.target.id==="creation-settings"){await saveServices();drawServices();drawProject();toast("Serviços salvos.","ok");}
-      else {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");if(C.memory?.creation_profile?.completed===false){setSection('setup');throw Error('Conclua as Configurações de criação deste canal antes de produzir um vídeo.');}const voice_config=parseRecipe(document.querySelector('#creation-new-voice-json')?.value??C.newVoiceJSON,true);const p=await send("/api/creation/projects",{creator:cid,theme:C.theme,duration:Number(C.duration),references:C.references,brief:C.brief,voice_config,caption_style:C.captionStyle,review_narration:C.reviewNarration,review_captions:C.reviewCaptions});if(C.cid!==cid){C.drafts[cid]={...(C.drafts[cid]||{}),pid:p.id,section:'projects'};return;}C.pid=p.id;setSection('projects');await load();}
+      else {const cid=C.cid;if(!cid)throw Error("Escolha um canal primeiro.");if(C.memory?.creation_profile?.completed===false){setSection('setup');throw Error('Conclua as Configurações de criação deste canal antes de produzir um vídeo.');}const voice_config=parseRecipe(document.querySelector('#creation-new-voice-json')?.value??C.newVoiceJSON,true);const p=await send("/api/creation/projects",{creator:cid,theme:C.theme,duration:Number(C.duration),references:C.references,brief:C.brief,voice_config,caption_style:C.captionStyle,caption_appearance:C.newCaptionAppearance,review_narration:C.reviewNarration,review_captions:C.reviewCaptions});if(C.cid!==cid){C.drafts[cid]={...(C.drafts[cid]||{}),pid:p.id,section:'projects'};return;}C.pid=p.id;setSection('projects');await load();}
     }catch(error){toast(error.message,"bad");}finally{button.disabled=false;}
   });
 

@@ -6,6 +6,15 @@ sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from studio import creation_store as store
 
 class Progress(unittest.TestCase):
+    def test_render_completion_explains_that_review_is_still_pending(self):
+        from unittest.mock import patch
+        from studio import creation
+        p=self.project(4)
+        with patch.object(creation,'check'),patch.object(store,'save'):
+            creation.render_progress(p)({'phase':'complete','progress':1})
+        self.assertIn('revisão',p['message'])
+        self.assertNotIn('100%',p['message'])
+
     def project(self,stage=1,status='running',**extra):
         return {'stage':stage,'status':status,'revision':2,'documents':{},**extra}
 
