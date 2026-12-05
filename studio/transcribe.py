@@ -23,7 +23,10 @@ _lock = threading.Lock()
 _CPUS = os.cpu_count() or 4
 PROVIDER = os.environ.get("PEAKCUT_ASR_PROVIDER", "cpu").strip().lower() or "cpu"      # "cuda" on a graphics card
 THREADS = int(os.environ.get("PEAKCUT_ASR_THREADS") or (4 if _CPUS >= 8 else max(2, _CPUS - 2)))
-COPIES = int(os.environ.get("PEAKCUT_ASR_COPIES") or (1 if PROVIDER != "cpu" else max(1, _CPUS // THREADS) if _CPUS >= 8 else 1))
+# One copy per language leaves more memory for the rest of the computer. An explicit
+# copy count still wins; economy mode does not change the model or its accuracy.
+ECONOMY = os.environ.get("PEAKCUT_ASR_ECONOMY", "0").strip() == "1"
+COPIES = int(os.environ.get("PEAKCUT_ASR_COPIES") or (1 if ECONOMY or PROVIDER != "cpu" else max(1, _CPUS // THREADS) if _CPUS >= 8 else 1))
 IDLE = int(os.environ.get("PEAKCUT_ASR_IDLE_MINUTES", "15")) * 60      # a language unused this long is put away
 
 
@@ -218,6 +221,9 @@ def _recognizer(lang: str = fetch_model.DEFAULT):
     return rec
 
 
+CHUNK_PIECE_SECONDS = 600  # measure ten minutes at a time, even for a day-long recording
+
+
 def _chunks(audio: np.ndarray, lo=12.0, hi=24.0):
     """Split at the quietest point between lo and hi seconds so words are not cut in half."""
     sr, hop = 16000, 800  # 50 ms frames
@@ -225,8 +231,15 @@ def _chunks(audio: np.ndarray, lo=12.0, hi=24.0):
     frames = n // hop
     if frames == 0:
         return
-    x = audio[: frames * hop].reshape(frames, hop).astype(np.float32)
-    rms = np.sqrt((x ** 2).mean(axis=1))
+    # Keep just one number per 50 ms frame. Converting the whole recording to
+    # floats at once used hundreds of MB before the first piece could start.
+    rms = np.empty(frames, dtype=np.float32)
+    piece = CHUNK_PIECE_SECONDS * sr // hop
+    for begin in range(0, frames, piece):
+        end = min(frames, begin + piece)
+        x = audio[begin * hop:end * hop].reshape(end - begin, hop).astype(np.float32)
+        rms[begin:end] = np.sqrt((x ** 2).mean(axis=1))
+        del x
     pos = 0
     while pos < n:
         if n - pos <= hi * sr:
