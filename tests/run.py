@@ -69,6 +69,7 @@ def main() -> int:
                 ("creation without extra commentary boxes", ["tests/test_creation_text_policy.py"]),
                 ("creation timeline contract and migration", ["tests/test_creation_timeline.py"]),
                 ("creation Remotion worker boundaries", ["tests/test_creation_remotion.py"]),
+                ("render cache reuse and invalidation", ["tests/test_render_cache.py"]),
                 ("creation network and services", ["tests/test_creation_services.py"]),
                 ("creation review with the global AI or a separate service", ["tests/test_creation_global_review.py"]),
                 ("creation Gemini narration", ["tests/test_creation_gemini_tts.py"]),

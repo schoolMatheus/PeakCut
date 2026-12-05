@@ -241,12 +241,102 @@ def _identity(canonical, folder, check_cancel=None):
 def _bundle_dir(folder, templates_hash):
     # This cache contains application code only. Keep it short on Windows; media
     # and per-user props stay in their private project and the temporary job.
-    project = hashlib.sha256(str(Path(folder).resolve()).encode()).hexdigest()[:12]
     base = Path(tempfile.gettempdir()).resolve() / 'pc-rb'
-    result = base / project / templates_hash[:16]
+    result = base / templates_hash
     if not result.resolve().is_relative_to(base):
         raise ValueError('O cache de código do Remotion saiu de sua pasta.')
     return result
+
+
+def _visual_timeline(canonical):
+    """Only what the browser draws; native captions are added later by FFmpeg."""
+    external = canonical['format'].get('captionStyle', 'segment_v1') != 'segment_v1'
+    tracks = [t for t in canonical['tracks'] if t['type'] != 'audio' and
+              not (external and t['type'] == 'captions')]
+    used = {c.get('assetId') for t in tracks for c in t['clips']}
+    format_ = dict(canonical['format'])
+    if external:
+        format_['captionStyle'] = 'segment_v1'
+        format_.pop('captionAppearance', None)
+    return {**canonical, 'format': format_, 'tracks': tracks,
+            'assets': [a for a in canonical['assets'] if a['id'] in used]}
+
+
+def _stage_key(stage, canonical, identities, height, versions):
+    if stage == 'visual':
+        data = _visual_timeline(canonical)
+    elif stage == 'audio':
+        tracks = [t for t in canonical['tracks'] if t['type'] == 'audio']
+        used = {c['assetId'] for t in tracks for c in t['clips']}
+        data = {'format': {k: canonical['format'][k] for k in ('fps', 'durationInFrames')},
+                'tracks': tracks, 'assets': [a for a in canonical['assets'] if a['id'] in used]}
+    else:
+        raise ValueError('Unknown render cache stage')
+    payload = {'stage': stage, 'timeline': data, 'engines': versions,
+               'code': identities['templates_sha256'], 'height': height if stage == 'visual' else None,
+               'assets': {a['id']: identities['assets_sha256'][a['id']] for a in data['assets']}}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def _cache_valid(path, check_cancel):
+    if check_cancel:
+        check_cancel()
+    receipt = path.with_suffix(path.suffix + '.json')
+    try:
+        if path.is_symlink() or receipt.is_symlink():
+            return False
+        saved = json.loads(receipt.read_text(encoding='utf-8'))
+        return (saved.get('schemaVersion') == 1 and saved.get('bytes') == path.stat().st_size and
+                saved.get('sha256') == _sha(path, check_cancel))
+    except InterruptedError:
+        raise
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _cache_input(path, work, name, check_cancel):
+    """FFmpeg still needs a short input path when the reusable file is far away."""
+    if check_cancel:
+        check_cancel()
+    if os.name != 'nt' or len(str(path)) <= 180:
+        return path
+    short = work / name
+    try:
+        with path.open('rb') as source, short.open('wb') as out:
+            while chunk := source.read(1024 * 1024):
+                if check_cancel:
+                    check_cancel()
+                out.write(chunk)
+        if check_cancel:
+            check_cancel()
+        return short
+    except BaseException:
+        short.unlink(missing_ok=True)
+        raise
+
+
+def _cache_publish(source, target, check_cancel):
+    """A cancelled copy never replaces the last complete cached file."""
+    pending = target.with_name(secrets.token_hex(12) + '.pending')
+    receipt = target.with_suffix(target.suffix + '.json')
+    pending_receipt = receipt.with_name(secrets.token_hex(12) + '.pending')
+    try:
+        digest = hashlib.sha256()
+        with source.open('rb') as src, pending.open('wb') as out:
+            while chunk := src.read(1024 * 1024):
+                if check_cancel:
+                    check_cancel()
+                out.write(chunk)
+                digest.update(chunk)
+        pending_receipt.write_text(json.dumps({'schemaVersion': 1, 'sha256': digest.hexdigest(),
+                                               'bytes': pending.stat().st_size}), encoding='utf-8')
+        if check_cancel:
+            check_cancel()
+        os.replace(pending, target)
+        os.replace(pending_receipt, receipt)
+    finally:
+        pending.unlink(missing_ok=True)
+        pending_receipt.unlink(missing_ok=True)
 
 
 def identity(timeline, folder):
@@ -478,44 +568,52 @@ def render(timeline, folder, output, height=960, *, check_cancel=None, on_progre
             on_progress({'phase': phase, 'progress': round(value, 4)})
     progress('prepare', 0)
     identities = _identity(canonical, folder, check_cancel)
+    versions = {'ffmpeg': _run(['ffmpeg', '-version'], timeout=10).splitlines()[0],
+                'node': _run([node, '--version'], timeout=10).strip(),
+                'remotion': json.loads((_NODE / 'node_modules' / 'remotion' / 'package.json').read_text(encoding='utf-8'))['version']}
+    visual_cache = cache / ('visual-' + _stage_key('visual', canonical, identities, height, versions) + '.mp4')
+    audio_cache = cache / ('audio-' + _stage_key('audio', canonical, identities, height, versions) + '.wav')
+    hits = {'visual': _cache_valid(visual_cache, check_cancel), 'audio': _cache_valid(audio_cache, check_cancel)}
     duration = canonical['format']['durationInFrames'] / canonical['format']['fps']
     width = round(height * canonical['format']['width'] / canonical['format']['height'] / 2) * 2
     with tempfile.TemporaryDirectory(prefix='pc-r-') as temp:
         work = Path(temp)
-        prepared = _prepare(canonical, folder, cache, work, identities['assets_sha256'], height, check_cancel)
+        visual = _cache_input(visual_cache, work, 'visual.mp4', check_cancel) if hits['visual'] else work / 'visual.mp4'
         timings['prepare'] = round(time.monotonic() - began, 3)
-        visual = work / 'visual.mp4'
         t0 = time.monotonic()
-        files = {**prepared, '__font': _FONT}
-        with _AssetServer(files) as server:
-            media_urls = {key: value for key, value in server.urls.items() if key != '__font'}
-            visual_timeline = canonical
-            if canonical['format'].get('captionStyle', 'segment_v1') != 'segment_v1':
-                visual_timeline = {**canonical, 'tracks': [t for t in canonical['tracks'] if t['type'] != 'captions']}
-            job = {'timeline': visual_timeline, 'media': media_urls, 'fontUrl': server.urls['__font'],
-                   'output': str(visual), 'height': height,
-                   'bundleDir': str(_bundle_dir(folder, identities['templates_sha256']))}
-            job_path = work / 'job.json'
-            job_path.write_text(json.dumps(job, ensure_ascii=False), encoding='utf-8')
-            progress('visual', .2)
-            def event(item):
-                if item.get('type') == 'progress':
-                    value = item.get('progress', 0)
-                    if isinstance(value, (float, int)) and 0 <= value <= 1:
-                        progress('visual', .2 + value * .55)
-            try:
-                _run([node, _NODE / 'worker.mjs', job_path], check_cancel=check_cancel, on_event=event,
-                     timeout=max(180, min(7200, duration * 60)), cwd=_NODE, env=_worker_env())
-            except RuntimeError as error:
-                if 'Install the Remotion browser' in str(error) or 'browser is not installed' in str(error):
-                    raise Pending('O navegador do Remotion está pendente. Na pasta my-video, execute npm exec remotion browser ensure e retome a etapa.') from None
-                raise
+        if not hits['visual']:
+            prepared = _prepare(canonical, folder, cache, work, identities['assets_sha256'], height, check_cancel)
+            timings['prepare'] = round(time.monotonic() - began, 3)
+            t0 = time.monotonic()
+            files = {**prepared, '__font': _FONT}
+            with _AssetServer(files) as server:
+                media_urls = {key: value for key, value in server.urls.items() if key != '__font'}
+                visual_timeline = _visual_timeline(canonical)
+                job = {'timeline': visual_timeline, 'media': media_urls, 'fontUrl': server.urls['__font'],
+                       'output': str(visual), 'height': height,
+                       'bundleDir': str(_bundle_dir(folder, identities['templates_sha256']))}
+                job_path = work / 'job.json'
+                job_path.write_text(json.dumps(job, ensure_ascii=False), encoding='utf-8')
+                progress('visual', .2)
+                def event(item):
+                    if item.get('type') == 'progress':
+                        value = item.get('progress', 0)
+                        if isinstance(value, (float, int)) and 0 <= value <= 1:
+                            progress('visual', .2 + value * .55)
+                try:
+                    _run([node, _NODE / 'worker.mjs', job_path], check_cancel=check_cancel, on_event=event,
+                         timeout=max(180, min(7200, duration * 60)), cwd=_NODE, env=_worker_env())
+                except RuntimeError as error:
+                    if 'Install the Remotion browser' in str(error) or 'browser is not installed' in str(error):
+                        raise Pending('O navegador do Remotion está pendente. Na pasta my-video, execute npm exec remotion browser ensure e retome a etapa.') from None
+                    raise
         if not visual.is_file():
             raise RuntimeError('O Remotion terminou sem produzir o vídeo visual.')
         timings['visual'] = round(time.monotonic() - t0, 3)
         progress('audio', .78)
         t0 = time.monotonic()
-        mix = _mix(canonical, folder, work, check_cancel)
+        mix = (_cache_input(audio_cache, work, 'mix.wav', check_cancel) if hits['audio']
+               else _mix(canonical, folder, work, check_cancel))
         finished = work / 'finished.mp4'
         caption_filter = _caption_ass(canonical, work)
         visual_encoding = ['-vf', caption_filter, '-c:v', 'libx264', '-preset', 'fast', '-crf', '18'] if caption_filter else ['-c:v', 'copy']
@@ -544,13 +642,10 @@ def render(timeline, folder, output, height=960, *, check_cancel=None, on_progre
                  timeout=max(60, min(1200, duration * 3)))
         measured_audio = _measure_audio(finished, check_cancel)
         timings['verify'] = round(time.monotonic() - t0, 3)
-        versions = {'ffmpeg': _run(['ffmpeg', '-version'], timeout=10).splitlines()[0],
-                    'node': _run([node, '--version'], timeout=10).strip(),
-                    'remotion': json.loads((_NODE / 'node_modules' / 'remotion' / 'package.json').read_text(encoding='utf-8'))['version']}
         manifest = {'schemaVersion': '1.0', 'renderer': 'ffmpeg_remotion', **identities,
                     'captionStyle': canonical['format'].get('captionStyle', 'segment_v1'),
                     'font_sha256': _sha(_FONT), 'profile': {**_PROFILE, 'width': width, 'height': height},
-                    'engineVersions': versions, 'timingsSeconds': timings,
+                    'engineVersions': versions, 'timingsSeconds': timings, 'cacheHits': hits,
                     'verification': {'duration': actual_duration, 'fullDecode': True, 'audio': True,
                                      'audioMeasurements': measured_audio},
                     'provenance': [{'assetId': asset['id'], 'sha256': identities['assets_sha256'][asset['id']]}
@@ -563,6 +658,13 @@ def render(timeline, folder, output, height=960, *, check_cancel=None, on_progre
                 check_cancel()
             if _identity(canonical, folder, check_cancel) != identities:
                 raise Pending('As mídias ou os templates mudaram durante o render. Refaça o piloto antes de aprovar.')
+            # Save stages only after their source bytes have been checked again.
+            if not hits['visual']:
+                _cache_publish(visual, visual_cache, check_cancel)
+            if not hits['audio']:
+                _cache_publish(mix, audio_cache, check_cancel)
+            if check_cancel:
+                check_cancel()
             os.replace(pending, output)
         finally:
             pending.unlink(missing_ok=True)

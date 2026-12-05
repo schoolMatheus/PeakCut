@@ -81,8 +81,16 @@ class CaptionPreviews(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='pc-cap-test-') as temp:
             root=Path(temp);timeline=self.fixture(root);frames=[]
             for style in ('bounce','hype','clean'):
-                with patch.object(captions,'_recognize',return_value=self.words):
+                with patch.object(captions,'_recognize',return_value=self.words), \
+                     patch.object(renderer,'_ffmpeg',wraps=renderer._ffmpeg) as ffmpeg:
                     result=captions.preview(timeline,root,root/f'{style}.mp4',style)
+                if sys.platform == 'win32':
+                    for call in ffmpeg.call_args_list:
+                        arguments = call.args[0]
+                        if Path(arguments[-1]).name == 'finished.mp4':
+                            for i, argument in enumerate(arguments[:-1]):
+                                if argument == '-i':
+                                    self.assertLessEqual(len(str(arguments[i+1])),180)
                 video=root/result['video'];image=root/result['image']
                 self.assertTrue(video.is_file());self.assertTrue(image.is_file())
                 self.assertEqual(result['style'],style)
@@ -92,6 +100,8 @@ class CaptionPreviews(unittest.TestCase):
                 manifest=json.loads(video.with_suffix('.manifest.json').read_text(encoding='utf-8'))
                 self.assertEqual(manifest['captionStyle'],style)
                 self.assertTrue(manifest['verification']['fullDecode'])
+                self.assertEqual(manifest['cacheHits']['visual'], len(frames) > 1)
+                self.assertEqual(manifest['cacheHits']['audio'], len(frames) > 1)
             self.assertGreater(np.mean(np.abs(frames[0]-frames[1])),.1)
             self.assertGreater(np.mean(np.abs(frames[1]-frames[2])),.1)
 
