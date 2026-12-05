@@ -134,5 +134,15 @@ const submit=()=>listeners.submit({target:{id:'creation-new',querySelector:()=>(
  assert.match(nodes['#creation-project'].innerHTML,/Reagir à incerteza da informação/);
  assert.match(nodes['#creation-project'].innerHTML,/data-purpose="meme"/);
  assert.match(nodes['#creation-project'].innerHTML,/accept=".mp4,.webm,.mov"/);
+ nodes['#creation-media-live']={innerHTML:''};
+ project={...project,status:'running',media_progress:{ready:7,total:8,current:8,phase:'downloading',attempt:2,downloaded_bytes:10485760,total_bytes:20971520}};
+ context.window.PeakCutCreation.refresh([project]);
+ assert.match(nodes['#creation-media-live'].innerHTML,/7 de 8 cenas/);
+ assert.match(nodes['#creation-media-live'].innerHTML,/50%/);
+ const mediaWrites=writes;
+ project={...project,media_progress:{...project.media_progress,downloaded_bytes:15728640}};
+ context.window.PeakCutCreation.refresh([project]);
+ assert.match(nodes['#creation-media-live'].innerHTML,/75%/);
+ assert.equal(writes,mediaWrites,'Download progress must not reload the video player');
  console.log('PASS voice recipe reuse, narration review hashes, secret rejection, native styles and caption preview approval');
 })().catch(error=>{console.error(error);process.exitCode=1;});

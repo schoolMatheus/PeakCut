@@ -12,6 +12,7 @@ from . import ai, config, creators, ctx, jobs, media, usage
 from . import creation_prompts as instructions, creation_store as store
 from . import creation_previews as previews
 from . import creation_editorial as editorial
+from . import creation_media_progress as media_progress
 from .creation_policy import clean_text_layers
 from . import creation_web as web, creation_render as movie
 from . import creation_context as context_views, creation_research as evidence
@@ -53,6 +54,11 @@ SCENE['properties'].update(footage_role={'type':'STRING','enum':list(editorial.R
 SCRIPT = obj({'document': STR, 'scenes': arr(SCENE), 'tracks': arr(TRACK),
               'meme_request': obj({'scene_id':STR,'excerpt':STR,'emotion':STR,'context':STR})}, ['document','scenes','tracks'])
 LINES = obj({'document': STR, 'lines': arr(obj({'id': STR, 'scene_id': STR, 'text': STR, 'direction': STR, 'pause_after': NUM}))})
+SCRIPT['properties']['opening_card'] = obj({
+    'alternatives': arr(obj({'speech': STR, 'visual': STR, 'reason': STR, 'references': arr()})),
+    'selected': NUM, 'selection_reason': STR, 'payoff_scene_id': STR, 'cta': STR,
+    'cta_scene_id': STR, 'hypothesis': STR})
+SCRIPT['required'].append('opening_card')
 
 
 def key(project):
@@ -89,6 +95,9 @@ def snapshot(project, stage, operation, extra=None):
                'platform': project['platform'], 'brief': project.get('brief', ''),
                'preferences': project['memory'], 'feedback': project.get('feedback', []),
                **(extra or {}), 'editing_capabilities': movie.capabilities()}
+    if stage == 2:
+        from .creation_performance import context as performance_context
+        context['publication_results'] = performance_context(project['creator'])
     prompt, meta = instructions.compose(stage, operation, context, docs,
                            max_chars=store.settings()['max_context_chars'])
     meta.update(created=time.time(), input_revisions=copy.deepcopy(project['documents']),
@@ -265,11 +274,14 @@ def script(project):
         scene['start'] = store.number(scene.get('start', 0), 0, 86400, 'Início da mídia')
         scene['focus_x'] = store.number(scene.get('focus_x', .5), 0, 1, 'Foco horizontal')
         scene['focus_y'] = store.number(scene.get('focus_y', .5), 0, 1, 'Foco vertical')
+    from .creation_opening import validate as validate_opening
+    validate_opening(result.get('opening_card'), scenes, refs)
     editorial.plan(project, result)
     project['script'] = result
     project['script_fingerprint'] = instructions.digest(json.dumps(result, ensure_ascii=False, sort_keys=True))
     store.document(project, S, _json_doc('# Roteiro audiovisual\n\nFormato: 9:16; final: 1080×1920, 30 fps. Tempos estimados.\n\n' + result['document'],
-                                      {'aspect': '9:16', 'scenes': scenes, 'tracks': result.get('tracks', [])}))
+                                      {'aspect': '9:16', 'scenes': scenes, 'tracks': result.get('tracks', []),
+                                       'opening_card': result['opening_card']}))
     project['script_research_fingerprint'] = project['research_review_fingerprint']
     project.update(stage=3, status='running')
     store.save(project)
@@ -301,6 +313,11 @@ def review_media(project, stage, path, expected):
         operation = ('Revisar imagem e áudio do vídeo' if video else 'Revisar a narração') + f' de {offset:.3f}s a {offset+length:.3f}s. '
         operation += 'Examinar o conteúdo real inteiro desta parte. Retornar JSON {ok:boolean,issues:[string],summary:string}. '
         operation += 'Relatar falhas concretas de fala, pronúncia, sincronização, enquadramento, legibilidade, conteúdo ou mixagem. '
+        if video and offset == 0:
+            operation += ('Examinar especificamente os primeiros 3 segundos reais: primeira fala e imagem contextual, '
+                          'silêncio inicial, legibilidade e promessa. No summary registrar observações com timecodes absolutos '
+                          'e separar hipóteses editoriais de falhas verificáveis. Não prever retenção ou viralização. '
+                          'Sugestões de novo texto não autorizam regenerar narração aprovada. ')
         if any(s.get('preserve_framing') for s in project.get('integrated',{}).get('scenes',[])):
             operation += 'O usuário aprovou o enquadramento completo com contain e barras; não reprovar essa preferência estética. '
         operation += 'Não inventar inspeção humana. Avaliar os requisitos do trecho, sem exigir que o vídeo inteiro caiba nesta parte.'
@@ -372,6 +389,7 @@ def narration(project):
 def choose_asset(project, specification, kind='image'):
     catalog = project.setdefault('media_catalog', [])
     required_video = kind == 'image' and editorial.active(project)
+    if project.get('media_progress'):project['media_progress']['attempt_limit']=12 if required_video else 4
     requested_id = project.get('meme_asset') if required_video and (project.get('meme_request') or {}).get('placement') != 'visual_insert' and specification.get('id') == (project.get('meme_request') or {}).get('scene_id') else specification.get('media_id')
     chosen = next((v for v in catalog if v['id'] == requested_id), None)
     if chosen and chosen.get('url') in project.get('media_failures', {}):
@@ -405,6 +423,7 @@ def choose_asset(project, specification, kind='image'):
               and not (v.get('path') and store.artifact(project,v['path']).is_file())]
     for attempt in range(12 if required_video else 4):
         if required_video and (attempt % 4 == 0 and (failed or attempt)):
+            media_progress.update(project,'searching',attempt=attempt+1)
             announce(project, 'Buscando outras fontes de vídeo para a cena; os links que falharam serão ignorados.')
             queries = ask(project, 4, 'Propor três consultas curtas diferentes para encontrar clipes relacionados à fala. '
                           'Preservar o jogo, empresa ou criador e o contexto. Não usar links que falharam.',
@@ -421,6 +440,7 @@ def choose_asset(project, specification, kind='image'):
                 continue
             if not available:
                 raise store.Pending('Não foi possível obter uma mídia adequada para: ' + query[:150] + '. Envie uma mídia ao projeto ou refine a pesquisa.')
+            if project.get('media_progress'):media_progress.update(project,'selecting',attempt=attempt+1)
             selected = ask(project, 4, 'Selecionar mídia adequada à cena/faixa. Respeitar contexto e condições identificadas. '
                            'Para cenas visuais, preferir um trecho de vídeo relevante de outro criador quando disponível; '
                            'não usar imagem ou gráfico quando a política editorial exigir clipe em movimento. Não inventar autoria nem inspeção do vídeo. '
@@ -436,7 +456,8 @@ def choose_asset(project, specification, kind='image'):
             snapshot(project, 4, 'Obter mídia selecionada e registrar procedência.', {'selected_media': chosen})
             ext = '.mp3' if kind != 'image' else '.mp4' if chosen.get('kind') == 'video' else '.jpg'
             output = store.artifact(project, f"assets/{chosen['id']}/asset{ext}")
-            path = web.download_asset(chosen['url'], output, kind=kind)
+            media_progress.update(project,'downloading',media_title=chosen.get('title') or chosen.get('description',''),attempt=attempt+1,downloaded_bytes=0,total_bytes=None)
+            path = web.download_asset(chosen['url'], output, kind=kind,on_progress=media_progress.download_callback(project))
             movie.validate_asset(path)
             chosen['path'] = str(path.relative_to(store.folder(project))).replace('\\', '/')
             store.save(project)
@@ -445,6 +466,7 @@ def choose_asset(project, specification, kind='image'):
             raise
         except Exception as error:
             failures[chosen.get('url',chosen['id'])] = {'media_id':chosen['id'],'reason':type(error).__name__}
+            if project.get('media_progress'):media_progress.update(project,'retrying',attempt=attempt+1)
             failed.append(chosen['id'])
             project.setdefault('substitutions', []).append({'media_id': chosen['id'], 'reason': 'Obtenção indisponível; alternativa necessária.'})
             store.save(project)
@@ -538,10 +560,12 @@ def pilot(project, repair_attempt=0):
     project['integrated'] = clean_text_layers(project['integrated'])
     timeline = copy.deepcopy(project['integrated'])
     for index, scene in enumerate(timeline['scenes']):
+        media_progress.update(project,'selecting',current=index+1,scene_id=scene['id'],attempt=0,downloaded_bytes=0,total_bytes=None)
         chosen = choose_asset(project, scene)
         scene['media'], scene['media_id'] = chosen['path'], chosen['id']
         scene['start'] = store.number(scene.get('start', 0), 0, 86400, 'Início da mídia')
         project['integrated']['scenes'][index].update(media=chosen['path'], media_id=chosen['id'])
+    media_progress.update(project,'complete')
     tracks = []
     for index, track in enumerate(timeline.get('tracks', [])):
         chosen = choose_asset(project, track, kind='audio')

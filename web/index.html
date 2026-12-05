@@ -990,6 +990,7 @@ dialog[open]{animation:fadein .16s ease}
 .creation-review-preview audio{display:block;width:min(100%,600px);margin:12px 0}
 .creation-caption-still{display:block;aspect-ratio:9/16;object-fit:contain;width:min(100%,270px);margin:16px 0}
 .creation-caption-review-grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);grid-template-areas:"media corrections";gap:24px;align-items:start;margin-top:16px}.creation-caption-media{grid-area:media;min-width:0}.creation-caption-corrections{grid-area:corrections;display:grid;gap:16px;min-width:0}.creation-caption-media .creation-preview{margin-top:0}.creation-caption-corrections .help{margin:0}@media(max-width:800px){.creation-caption-review-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"corrections" "media"}}
+.creation-media-status{border:1px solid var(--line,#e5ddd7);border-radius:12px;padding:16px;margin:16px 0;display:grid;gap:12px}.creation-media-status-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.creation-media-status .help{margin:0}.creation-media-count{font-size:32px;color:#bf4c00;white-space:nowrap}.creation-media-count span{font-size:18px;color:var(--muted,#756a63)}.creation-media-status progress{width:100%;height:12px;accent-color:#ff8827}.creation-media-phase{background:#fff0e4;color:#923900;border-radius:8px;padding:6px 10px;font-weight:600}.creation-download-progress{display:grid;gap:8px}
 .creation-caption-options{max-width:700px}.creation-caption-custom-style{margin-top:16px}.creation-narration-actions{margin-top:20px}.creation-review-preview textarea{width:100%}
 .creation-pane pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){.creation-meter>span{transition:none}}
@@ -1040,7 +1041,7 @@ dialog[open]{animation:fadein .16s ease}
 <script src="/assets/i18n.js?v=20261118-2"></script>
 <script src="/assets/gradient-ascii.js"></script>
 <script src="/assets/creation-profile.js?v=20261129-4"></script>
-<script src="/assets/creation.js?v=20261204-2"></script>
+<script src="/assets/creation.js?v=20261204-6"></script>
 <script>
 /* ============================================================ helpers */
 const $ = (s, r = document) => r.querySelector(s);

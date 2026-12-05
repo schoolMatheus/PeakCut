@@ -14,7 +14,9 @@ class TextPolicy(unittest.TestCase):
     def test_script_discards_ai_comment_boxes_but_keeps_title_and_narration(self):
         scene={'text':'Título','template_id':'lower_third_v1','overlays':[{'text':'Comentário','template_id':'lower_third_v1'}],
             'references':['REF-1'],'motion':'none','transition':'cut','fit':'contain','duration':5,'narration_plan':'Fala aprovada'}
-        result={'document':'Roteiro','scenes':[scene],'tracks':[]}
+        result={'document':'Roteiro','scenes':[scene],'tracks':[], 'opening_card': {
+            'alternatives':[{'speech':'Fala aprovada','visual':'Trecho contextual','reason':'Pergunta concreta','references':['REF-1']} for _ in range(3)],
+            'selected':0,'selection_reason':'Contextual','payoff_scene_id':'CENA-001','cta':'','cta_scene_id':'','hypothesis':'Testar abertura'}}
         p={'research_review':{'claims':[{'status':'confirmed','evidence':[{'reference':'REF-1'}]}]},'research_review_fingerprint':'review'}
         with patch.object(creation,'announce'),patch.object(creation,'ask',return_value=result),patch.object(creation.store,'document'),patch.object(creation.store,'save'):
             creation.script(p)

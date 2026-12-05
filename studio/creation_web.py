@@ -45,7 +45,7 @@ def resolve_public(url):
         raise ValueError('Use uma URL HTTP/HTTPS pública, sem credenciais ou portas alternativas.') from None
 
 
-def fetch(url, *, limit=MAX_PAGE, method='GET', headers=None, body=None, allowed_hosts=None, response_info=None, deadline=None, output=None, allow_http_errors=False):
+def fetch(url, *, limit=MAX_PAGE, method='GET', headers=None, body=None, allowed_hosts=None, response_info=None, deadline=None, output=None, allow_http_errors=False, on_progress=None):
     """Validate every redirect and pin DNS to the validated public address."""
     current = str(url)
     with httpx.Client(timeout=25, follow_redirects=False, trust_env=False) as client:
@@ -86,6 +86,8 @@ def fetch(url, *, limit=MAX_PAGE, method='GET', headers=None, body=None, allowed
                         total += len(chunk)
                         if total > limit or deadline and time.monotonic() > deadline:
                             raise ValueError('A transferência excedeu o limite de tamanho ou tempo.')
+                        if on_progress:
+                            on_progress({'status':'downloading','downloaded_bytes':total,'total_bytes':length or None})
                         if stream:
                             stream.write(chunk)
                         else:
@@ -371,17 +373,17 @@ def channel_evidence(url):
     return read_source(url)
 
 
-def download_asset(url, output, *, kind='image'):
+def download_asset(url, output, *, kind='image', on_progress=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     if media.is_youtube(url):
         url = youtube_video(url)
         with youtube_session({'format': media._video_format(1080), 'merge_output_format': 'mp4',
-                              'outtmpl': str(output.parent / 'source.%(ext)s')}) as ydl:
+                              'outtmpl': str(output.parent / 'source.%(ext)s'), 'progress_hooks': [on_progress] if on_progress else []}) as ydl:
             ydl.download([url])
         return media._biggest(output.parent, 'source')
     pending = output.with_suffix('.part')
     try:
-        final, content_type, data = fetch(url, limit=MAX_MEDIA, output=pending)
+        final, content_type, data = fetch(url, limit=MAX_MEDIA, output=pending,on_progress=on_progress)
     except Exception:
         pending.unlink(missing_ok=True)
         raise

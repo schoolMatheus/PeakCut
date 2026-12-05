@@ -444,7 +444,11 @@ class Workflow(unittest.TestCase):
                 return {'document': 'Explicação com referências e edição por cena.', 'scenes': [
                     {'id': 'CENA-001', 'description': 'Imagem de arquivo', 'visual_query': 'archive', 'media_id': 'MID-001',
                      'text': 'Ciência', 'narration_plan': 'Explicar', 'references': ['REF-001'],
-                     'motion': 'none', 'transition': 'fade', 'fit': 'cover', 'duration': 1}], 'tracks': []}, 5, 5
+                     'motion': 'none', 'transition': 'fade', 'fit': 'cover', 'duration': 1}], 'tracks': [],
+                    'opening_card': {'alternatives': [{'speech': 'Explicar', 'visual': 'Imagem de arquivo',
+                    'reason': 'Abrir com contexto', 'references': ['REF-001']} for _ in range(3)],
+                    'selected': 0, 'selection_reason': 'Clareza', 'payoff_scene_id': 'CENA-001',
+                    'cta': '', 'cta_scene_id': '', 'hypothesis': 'Testar contexto imediato'}}, 5, 5
             if prompts.FILES[3] in prompt:
                 return {'document': 'Tom sereno, pausa breve.', 'lines': [{'id': 'FALA-001', 'scene_id': 'CENA-001',
                     'text': 'Uma explicação.', 'direction': 'Sereno', 'pause_after': .1}]}, 5, 5

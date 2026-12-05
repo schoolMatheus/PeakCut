@@ -236,8 +236,9 @@ def public(project):
             'status', 'message', 'documents', 'revision', 'approved_revision', 'artifacts', 'questions',
             'source_count', 'feedback', 'metrics', 'history', 'niche_proposal', 'voice_config', 'caption_style',
             'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval',
-            'caption_appearance', 'caption_correction_message', 'pilot_review', 'editorial_policy', 'meme_request', 'meme_asset', 'footage_coverage')
+            'caption_appearance', 'caption_correction_message', 'pilot_review', 'media_progress', 'editorial_policy', 'meme_request', 'meme_asset', 'footage_coverage')
     result = {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
+    result['opening_card'] = copy.deepcopy(project.get('script', {}).get('opening_card'))
     reports = project.get('single_narration', {}).get('review', {}).get('parts', [])
     if reports:
         result['narration_review'] = {'methods': sorted({p.get('method', 'legacy') for p in reports}),

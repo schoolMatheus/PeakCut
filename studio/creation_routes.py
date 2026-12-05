@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from . import ai, config, ctx, creation
 from . import creation_store as store
 from . import creation_profile as profile
+from . import creation_performance as performance
 
 
 def install(app, quota, throttle):
@@ -122,6 +123,18 @@ def install(app, quota, throttle):
     @router.get('/projects/{cid}/{pid}')
     def project_get(cid: str, pid: str):
         return store.public(guarded(store.get, cid, pid))
+
+    @router.get('/projects/{cid}/{pid}/performance')
+    def project_performance(cid: str, pid: str):
+        return guarded(performance.report, cid, pid)
+
+    @router.post('/projects/{cid}/{pid}/performance/{operation}')
+    def performance_save(cid: str, pid: str, operation: str, body: dict = Body(...)):
+        mutate()
+        actions = {'experiment': performance.experiment, 'observe': performance.observe, 'confirm': performance.confirm}
+        if operation not in actions:
+            raise HTTPException(400, 'Operação de resultados inválida.')
+        return guarded(actions[operation], cid, pid, body)
 
     @router.delete('/projects/{cid}/{pid}')
     def project_delete(cid: str, pid: str, body: dict = Body(...)):

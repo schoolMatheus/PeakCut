@@ -4,6 +4,48 @@ window.PeakCutCreation = (() => {
     projectStamp:"", listStamp:"", theme:"", duration:60, references:"", brief:"", feedback:"", questions:"", drafts:{}, uploadedMedia:{}, uploadingMedia:{}, uploadErrors:{}, loadEpoch:0, section:"new",
     newVoiceJSON:"",newFavorite:"",captionStyle:"bounce",newCaptionAppearance:null,reviewNarration:true,reviewCaptions:true,newTouched:{},setupOpenedFor:'',reviewDrafts:{},captionDrafts:{},captionReviewKey:"",captionReviewStyle:""};
   const sections={new:"Novo vídeo",projects:"Projetos",setup:"Configurações de criação",memory:"Memória do canal",services:"Pesquisa, voz e revisão"};
+  const performanceDrafts={}, performanceReports={};
+  const resultLabels={views:'Visualizações',engaged_views:'Visualizações intencionais',feed_shown:'Exibições no feed',likes:'Gostei',comments:'Comentários',shares:'Compartilhamentos',stayed_pct:'Continuaram assistindo (%)',avg_view_seconds:'Duração média assistida (s)',avg_view_pct:'Percentual médio assistido (%)'};
+  const performanceKey=()=>`${C.cid}:${C.pid}`;
+  const performanceDraft=()=>performanceDrafts[performanceKey()] ||= {};
+  function performancePanel(p) {
+    const data=performanceReports[performanceKey()]||{}, draft=performanceDraft();
+    const observations=data.observations||[], experiment=(data.experiments||[]).at(-1)||{};
+    const field=(key,label,type='text',fallback='')=>`<label class="f">${esc(label)}<input data-performance-draft="${key}" type="${type}" ${type==='number'?'min="0" step="any"':''} value="${esc(draft[key]??fallback)}"></label>`;
+    const fmt=value=>value==null?'Não informado':String(Math.round(value*100)/100);
+    const card=p.opening_card;
+    return `<details data-performance-panel><summary>Abertura e resultados da publicação</summary>
+      ${card?`<h3>Abertura planejada</h3><ol>${(card.alternatives||[]).map((v,i)=>`<li>${i===card.selected?'<b>Escolhida</b> · ':''}${esc(v.speech)}<p class="help">Imagem: ${esc(v.visual)} · ${esc(v.reason)}</p></li>`).join('')}</ol><p>${esc(card.selection_reason)} · Entrega: ${esc(card.payoff_scene_id)}</p>`:'<p class="help">A ficha da abertura aparecerá nos novos roteiros. Projetos anteriores continuam válidos.</p>'}
+      <h3>Experiência deste vídeo</h3><p class="help">Registre antes da publicação o que está sendo testado. Alterar a experiência cria uma versão; resultados anteriores mantêm a versão original. Comparações entre vídeos não isolam causas.</p>
+      <div class="row"><label class="f">Variável<select data-performance-draft="variable">${[['opening','Abertura'],['duration','Duração'],['cta','Pergunta para interação']].map(([v,label])=>`<option value="${v}" ${(draft.variable||experiment.variable||'opening')===v?'selected':''}>${label}</option>`).join('')}</select></label>${field('variant','Versão testada','text',experiment.variant||'')}</div>
+      <label class="f">Hipótese<textarea data-performance-draft="hypothesis">${esc(draft.hypothesis??experiment.hypothesis??'')}</textarea></label>${button('performance-experiment','Salvar versão da experiência')}
+      <h3>Registrar resultados</h3><p class="help">Copie os dados do Studio. Campos vazios significam informação ausente. A janela é a idade do vídeo no momento da medição, em horas desde a publicação.</p>
+      <div class="row">${field('window_hours','Horas desde a publicação','number')}${field('duration_seconds','Duração real do vídeo (s)','number')}${field('source','Origem dos dados','text','YouTube Studio')}${field('group','Grupo de comparação (mesmo tema e formato)')}</div>
+      <div class="row">${Object.entries(resultLabels).map(([k,label])=>field(k,label,'number')).join('')}</div>
+      <label class="f">Contexto e limitações (tráfego, público, horário)<textarea data-performance-draft="notes">${esc(draft.notes||'')}</textarea></label>${button('performance-observe','Adicionar observação')}
+      <h3>Histórico</h3>${observations.length?`<ul>${observations.slice().reverse().map(row=>`<li><b>${esc(row.window_hours)}h desde a publicação</b> · registrado ${esc(new Date(row.recorded_at*1000).toLocaleString('pt-BR'))} · ${esc(row.source)} · ${esc(row.group)}<p>${Object.entries(resultLabels).map(([k,label])=>`${esc(label)}: ${esc(fmt(row.metrics[k]))}`).join(' · ')}</p><p class="help">Experiência: ${esc(row.experiment?.variant||'Não registrada')} · Gostei/intencionais: ${esc(fmt(row.ratios.likes_per_engaged_views_pct))}% · ${esc(row.notes||'')}</p></li>`).join('')}</ul>`:'<p>Nenhuma observação registrada.</p>'}
+      <h3>Comparação na mesma janela</h3><p class="help">${esc(data.caution||'São necessários resultados de outros vídeos com a mesma janela, plataforma e grupo.')}</p>
+      ${(data.comparisons||[]).map(c=>`<p><b>${esc(c.theme)}</b> · duração ${esc(c.observation.duration_seconds)}s · ${esc(c.observation.window_hours)}h<br>${['views','stayed_pct','avg_view_seconds','avg_view_pct'].map(k=>`${esc(resultLabels[k])}: atual − anterior = ${esc(fmt(c.delta[k]))}${k.endsWith('_pct')?' p.p.':''}`).join(' · ')}</p>`).join('')}
+      ${data.trend?.stayed_pct?.n?`<p>Mediana de “Continuaram assistindo” dos outros vídeos: ${esc(fmt(data.trend.stayed_pct.median))}% (${esc(data.trend.stayed_pct.n)} vídeos com esse dado). Uma diferença gera hipótese, não prova.</p>`:''}
+      ${observations.length?`<h3>Aprendizado para o canal</h3>${data.suggestion?button('performance-suggest','Usar hipótese como rascunho'):''}<p class="help">Registre uma preferência que você decidiu testar. A confirmação vincula o texto à observação mais recente; nada é salvo automaticamente nas preferências.</p><textarea data-performance-draft="learning" aria-label="Aprendizado para o canal">${esc(draft.learning||'')}</textarea><label><input type="checkbox" data-performance-draft="confirm" ${draft.confirm?'checked':''}> Confirmo salvar esta preferência na memória do canal</label>${button('performance-confirm','Confirmar aprendizado')}`:''}
+      ${(data.learnings||[]).map(v=>`<p class="help">Preferência confirmada: ${esc(v.text)}</p>`).join('')}
+      </details>`;
+  }
+
+  async function savePerformance(operation) {
+    const key=performanceKey(),url=base()+'/performance',draft={...performanceDraft()},cid=C.cid,pid=C.pid;
+    let body;
+    if(operation==='experiment')body={variable:draft.variable||(performanceReports[key]?.experiments||[]).at(-1)?.variable||'opening',hypothesis:draft.hypothesis??(performanceReports[key]?.experiments||[]).at(-1)?.hypothesis??'',variant:draft.variant??(performanceReports[key]?.experiments||[]).at(-1)?.variant??''};
+    if(operation==='observe'){
+      const numeric=k=>draft[k]==null||draft[k]===''?null:Number(draft[k]);
+      body={window_hours:numeric('window_hours'),duration_seconds:numeric('duration_seconds'),source:draft.source??'YouTube Studio',group:draft.group||'',notes:draft.notes||'',metrics:Object.fromEntries(Object.keys(resultLabels).map(k=>[k,numeric(k)]))};
+    }
+    if(operation==='confirm')body={text:draft.learning||'',confirm:draft.confirm===true,observation_ids:[performanceReports[key]?.observations?.at(-1)?.id]};
+    await send(url+'/'+operation,body);
+    performanceReports[key]=await api(url);
+    if(operation==='confirm'){delete performanceDrafts[key].learning;delete performanceDrafts[key].confirm;}
+    if(cid===C.cid&&pid===C.pid){C.projectStamp='';drawProject();toast('Registro salvo.','ok');}
+  }
   const voiceFields=['provider','model','voice','speed','direction','stability','similarity_boost','style','use_speaker_boost','request_config'];
   const captionStyles=['bounce','hype','clean'];
   const creationStages=['Pesquisa','Roteiro','Narração','Montagem e revisão','Exportação'];
@@ -165,6 +207,33 @@ window.PeakCutCreation = (() => {
     drawProgress();
   }
 
+  function mediaProgressText(p) {
+    const m=p?.media_progress;if(!m||p.stage!==4)return '';
+    const phases={selecting:'Escolhendo o clipe',searching:'Buscando fontes alternativas',downloading:'Baixando o arquivo atual',preparing:'Preparando o arquivo baixado',retrying:'A fonte falhou; tentando outra',complete:'Seleção de mídias concluída'};
+    let text=`${m.ready||0} de ${m.total||0} cenas com mídia disponível.`;
+    if(projectBusy(p)&&m.phase!=='complete'&&!/revisão|compondo|verificando|alinhando|prévia|mixando/i.test(p.message||'')){
+      text+=` Cena ${m.current||1}/${m.total||0}: ${phases[m.phase]||'Preparando mídia'}.`;
+      if(m.attempt)text+=` Tentativa ${m.attempt}${m.attempt_limit?` de ${m.attempt_limit}`:''}.`;
+      if(m.phase==='downloading'&&m.media_title)text+=` Arquivo: ${m.media_title.slice(0,120)}.`;
+      if(m.phase==='downloading'&&m.downloaded_bytes){
+        text+=` ${(m.downloaded_bytes/1048576).toFixed(1)} MB recebidos`;
+        if(m.total_bytes)text+=` de ${(m.total_bytes/1048576).toFixed(1)} MB (${Math.min(100,Math.round(m.downloaded_bytes/m.total_bytes*100))}%)`;
+        text+='.';
+      }
+    }
+    return text;
+  }
+
+  function mediaProgressPanel(p) {
+    const m=p?.media_progress;if(!m||p.stage!==4||!m.total)return '';
+    const ready=Math.max(0,Math.min(m.total,m.ready||0));
+    const active=projectBusy(p)&&!/revisão|compondo|verificando|alinhando|prévia|mixando/i.test(p.message||'');
+    const phase=active?m.phase:ready===m.total?'complete':'waiting';
+    const label={searching:'Buscando fontes',selecting:'Escolhendo clipe',downloading:'Baixando vídeo',preparing:'Preparando arquivo',retrying:'Tentando outra fonte',complete:'Clipes disponíveis',waiting:'Clipes já disponíveis'}[phase]||'Preparando clipes';
+    const download=phase==='downloading'?`<div class="creation-download-progress"><div class="row"><span>Download do arquivo atual</span><strong>${m.total_bytes?Math.min(100,Math.round((m.downloaded_bytes||0)/m.total_bytes*100))+'%':'Recebendo dados'}</strong></div><progress aria-label="Download do arquivo atual" ${m.total_bytes?`max="${m.total_bytes}" value="${Math.min(m.total_bytes,m.downloaded_bytes||0)}"`:''}></progress></div>`:'';
+    return `<section class="creation-media-status" aria-label="Progresso dos clipes"><div class="creation-media-status-heading"><div><strong>Clipes do vídeo</strong><p class="help">Cenas com mídia disponível</p></div><strong class="creation-media-count">${ready}<span> / ${m.total}</span></strong></div><progress aria-label="Cenas com mídia disponível" max="${m.total}" value="${ready}"></progress><div class="creation-media-status-heading"><span class="creation-media-phase">${esc(label)}</span>${active&&phase!=='complete'?`<strong>Cena ${m.current||1} de ${m.total}</strong>`:''}</div>${download}<p class="help" role="status" aria-live="polite">${esc(mediaProgressText(p))}</p></section>`;
+  }
+
   function drawProgress() {
     const target=document.querySelector('#creation-progress');if(!target)return;
     target.hidden=C.section==='setup'||(C.section==='projects'&&!C.pid);
@@ -193,7 +262,12 @@ window.PeakCutCreation = (() => {
     C.projects = projects.filter(p=>p.creator===cid); C.settings = settings; C.memory=memory;
     drawMemory(); drawServices(); drawList(); applyProfileDefaults(); drawCreationChoices(); drawProfile();
     if(C.setupOpenedFor!==cid){C.setupOpenedFor=cid;if(C.memory?.creation_profile?.completed===false)setSection('setup');}
-    if (pid) { C.project=project; drawProject(); }
+    if (pid) {
+      const results=await api(base()+'/performance');
+      if(epoch!==C.loadEpoch||cid!==C.cid||pid!==C.pid)return;
+      performanceReports[performanceKey()]=results;
+      C.project=project; drawProject();
+    }
     else document.querySelector("#creation-project").innerHTML = "";
     drawProgress();
   }
@@ -449,7 +523,8 @@ window.PeakCutCreation = (() => {
     const target=document.querySelector("#creation-project"), p=C.project; if(!target||!p)return;
     drawProgress();
     const message=target.querySelector?.('.creation-message');if(message)message.textContent=p.message||'';
-    const stamp=JSON.stringify({...p,progress:undefined,render_progress:undefined,updated:undefined,message:p.status==='pending'?p.message:undefined,metrics:undefined,reviewSettings:p.status==='pending'?C.settings?.review:undefined}); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
+    const mediaPanel=document.querySelector('#creation-media-live');if(mediaPanel)mediaPanel.innerHTML=mediaProgressPanel(p);
+    const stamp=JSON.stringify({...p,progress:undefined,render_progress:undefined,media_progress:undefined,updated:undefined,message:p.status==='pending'?p.message:undefined,metrics:undefined,publicationResults:performanceReports[performanceKey()],reviewSettings:p.status==='pending'?C.settings?.review:undefined}); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
     const active=["queued","running","cancelling"].includes(p.status);
     const docs=Object.entries(p.documents||{}).map(([name,item])=>{
       const previous=Array.from({length:Math.max(0,item.revision-1)},(_,i)=>i+1).map(r=>`<a href="${file(item.path.replace(/r\d+\.md$/,`r${String(r).padStart(4,"0")}.md`))}" target="_blank" rel="noopener">r${r}</a>`).join(" · ");
@@ -464,15 +539,19 @@ window.PeakCutCreation = (() => {
     else if(active) actions=button("cancel","Interromper execução");
     else if(p.status!=="done") actions=button("run","Retomar etapa",C.uploadingMedia[`${C.cid}:${C.pid}`]?'disabled title="Aguarde o envio da mídia terminar"':reviewSetupPause(p)&&missingReviewSettings().length?'disabled title="Confira a IA escolhida para a revisão antes de retomar"':'',true);
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
-    target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):`<p class="creation-message">${esc(p.message||"")}</p>`}
+    const resultsOpen=target.querySelector?.("[data-performance-panel]")?.open;
+    target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):active?'':`<p class="creation-message">${esc(p.message||"")}</p>`}
+      <div id="creation-media-live">${mediaProgressPanel(p)}</div>
       ${narrationReview(p)}${captionReview(p)}
       ${video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(video)}"></video><p class="help">${p.artifacts?.final?"Exportação final · 1080×1920":"Último piloto gerado · 540×960"} · narração sintetizada por IA</p>`:""}
       <div class="creation-controls">${actions}</div>${feedback}
+      ${performancePanel(p)}
       ${!active&&!mediaPause(p)?`<section class="creation-media"><h3>Adicionar mídia ao projeto</h3>${mediaUpload()}</section>`:''}
       ${p.artifacts?.final?`<div class="row"><a class="btn primary" href="${file(p.artifacts.final,true)}">Baixar vídeo final</a>${p.artifacts.subtitles?`<a class="btn" href="${file(p.artifacts.subtitles,true)}">Baixar legendas</a>`:""}</div>`:""}
       ${p.artifacts?.timeline?`<p><a href="${file(p.artifacts.timeline,true)}">Baixar timeline</a> · <a href="${base()}/bundle">Baixar projeto e materiais</a></p>`:""}
       <details ${docs?"open":""}><summary>Documentos e referências</summary><ul class="creation-documents">${docs||"<li>Os documentos aparecerão conforme as etapas forem concluídas.</li>"}</ul></details>
       ${!active?`<details><summary>Refazer uma etapa</summary><div class="row"><label class="f">Etapa<select id="creation-restart"><option value="1">1 · Pesquisa</option><option value="2">2 · Roteiro</option><option value="3">3 · Narração</option><option value="4" selected>4 · Montagem</option></select></label>${button("restart","Refazer a partir desta etapa")}</div><p class="help">As versões anteriores são preservadas. Refazer invalida a aprovação da versão atual.</p></details>`:""}</section>`;
+    const resultsPanel=target.querySelector?.("[data-performance-panel]");if(resultsPanel&&resultsOpen)resultsPanel.open=true;
     updateNarrationApproval();updateCaptionApproval();
   }
 
@@ -505,6 +584,11 @@ window.PeakCutCreation = (() => {
   }
 
   async function act(action, element) {
+    if(action==='performance-suggest'){
+      performanceDraft().learning=performanceReports[performanceKey()]?.suggestion?.text||'';
+      performanceDraft().confirm=false;C.projectStamp='';drawProject();return;
+    }
+    if(action.startsWith('performance-'))return savePerformance(action.slice('performance-'.length));
     if(action==='delete-project'){
       const cid=C.cid,pid=element.dataset.pid;
       const project=element.dataset.cid===cid&&C.projects.find(p=>p.id===pid&&p.creator===cid);
@@ -606,8 +690,9 @@ window.PeakCutCreation = (() => {
   }
 
   document.addEventListener("click",async event=>{const element=event.target.closest("[data-create]");if(!element)return;event.preventDefault();element.disabled=true;try{await act(element.dataset.create,element);}catch(error){toast(error.message,"bad");}finally{element.disabled=false;updateCaptionApproval();}});
-  document.addEventListener("input",event=>{const key=event.target.dataset?.creationDraft;if(key){C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;C.newTouched[key]=true;}if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}if(event.target.id==='creation-caption-corrections'){captionDraft().text=event.target.value;updateCaptionApproval();}});
+  document.addEventListener("input",event=>{const pf=event.target.dataset?.performanceDraft;if(pf)performanceDraft()[pf]=event.target.type==='checkbox'?event.target.checked:event.target.value;const key=event.target.dataset?.creationDraft;if(key){C[key]=event.target.type==='checkbox'?event.target.checked:event.target.value;C.newTouched[key]=true;}if(event.target.id==='creation-review-voice-json'){C.reviewDrafts[narrationKey()]=event.target.value;updateNarrationApproval();}if(event.target.id==='creation-caption-corrections'){captionDraft().text=event.target.value;updateCaptionApproval();}});
   document.addEventListener("change",async event=>{
+    const performanceField=event.target.dataset?.performanceDraft;if(performanceField)performanceDraft()[performanceField]=event.target.type==='checkbox'?event.target.checked:event.target.value;
     if(event.target.id==='creation-asset'){
       try{await uploadMedia(event.target);}catch(error){toast(error.message,'bad');}return;
     }
@@ -648,6 +733,10 @@ window.PeakCutCreation = (() => {
 
   function refresh(projects) {
     if(!document.querySelector("#creation-panel"))return;
+    if(C.pid&&!C.performanceLoading){
+      const key=performanceKey(),cid=C.cid,pid=C.pid;C.performanceLoading=true;
+      api(base()+'/performance').then(data=>{if(cid===C.cid&&pid===C.pid){performanceReports[key]=data;drawProject();}}).catch(()=>{}).finally(()=>{C.performanceLoading=false;});
+    }
     if(Array.isArray(projects)){C.projects=projects.filter(p=>p.creator===C.cid);drawList();const current=C.projects.find(p=>p.id===C.pid);if(current){C.project=current;drawProject();}}
   }
   return {mount,refresh,mountNarrationSettings};

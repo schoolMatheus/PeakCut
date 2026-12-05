@@ -6,6 +6,23 @@ sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from studio import creation_store as store
 
 class Progress(unittest.TestCase):
+    def test_media_progress_counts_only_available_files_and_reports_bytes(self):
+        import tempfile
+        from unittest.mock import patch
+        from studio import creation_media_progress as media
+        with tempfile.TemporaryDirectory() as temp:
+            file=Path(temp)/'clip.mp4';file.write_bytes(b'clip')
+            p={'stage':4,'status':'running','integrated':{'scenes':[{'media_id':'A'},{'media_id':'B'}]},
+               'media_catalog':[{'id':'A','path':'clip.mp4'},{'id':'B'}]}
+            with patch.object(store,'save'),patch.object(store,'artifact',return_value=file),patch.object(media.ctx,'bind',side_effect=lambda fn:fn):
+                media.update(p,'searching',current=2,attempt=3)
+                self.assertEqual(p['media_progress']['ready'],1)
+                self.assertEqual(p['media_progress']['total'],2)
+                media.download_callback(p)({'status':'finished','downloaded_bytes':1024,'total_bytes':2048})
+                self.assertEqual(p['media_progress']['downloaded_bytes'],1024)
+                self.assertEqual(p['media_progress']['phase'],'preparing')
+                self.assertEqual(store.public(p)['media_progress']['current'],2)
+
     def test_render_completion_explains_that_review_is_still_pending(self):
         from unittest.mock import patch
         from studio import creation
