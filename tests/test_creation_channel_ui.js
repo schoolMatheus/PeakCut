@@ -50,12 +50,47 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
  context.window.PeakCutCreation.refresh([...projects,alternate]);
  assert.match(nodes['#creation-list'].innerHTML,/Another project/);
  assert.doesNotMatch(nodes['#creation-list'].innerHTML,/Only A/);
+ for(let stage=1;stage<=5;stage++){
+   context.window.PeakCutCreation.refresh([{...projects[0],stage,status:'cancelled'}]);
+   const back=nodes['#creation-project'].innerHTML.match(/<button[^>]*data-create="previous-stage"[^>]*>[^<]*<\/button>/)?.[0];
+   assert.ok(back,`Stage ${stage} must show the previous-stage button`);
+   if(stage===1)assert.match(back,/disabled/);
+   else {
+     assert.doesNotMatch(back,/disabled/);
+     await listeners.click({target:{closest:()=>({dataset:{create:'previous-stage'}})},preventDefault(){}});
+     assert.equal(sent.at(-1).body.action,'restart');
+     assert.equal(sent.at(-1).body.stage,stage-1);
+   }
+ }
+ for(const status of ['running','queued','cancelling']){
+   context.window.PeakCutCreation.refresh([{...projects[0],stage:4,status}]);
+   assert.match(nodes['#creation-project'].innerHTML,/<button[^>]*data-create="previous-stage"[^>]*disabled/);
+   const before=sent.length;
+   await listeners.click({target:{closest:()=>({dataset:{create:'previous-stage'}})},preventDefault(){}});
+   assert.equal(sent.length,before);
+ }
+ context.window.PeakCutCreation.refresh(projects);
  let writes=0,projectHTML=nodes['#creation-project'].innerHTML;
  Object.defineProperty(nodes['#creation-project'],'innerHTML',{get:()=>projectHTML,set:value=>{writes++;projectHTML=value},configurable:true});
  context.window.PeakCutCreation.refresh([{...projects[0],progress:{percent:33,label:'Roteiro'},updated:123}]);
  assert.match(nodes['#creation-progress'].innerHTML,/33%/);
  assert.equal(writes,0,'Progress updates must not recreate the player or feedback fields');
+ context.window.PeakCutCreation.refresh([{...projects[0],stage:1,status:'running',message:'Consultando evidências: 2 fontes preservadas.',research_activity:{queries_done:3,queries_total:5,sources_checked:4,sources_kept:2,round:1}}]);
+ assert.match(nodes['#creation-progress'].innerHTML,/Acompanhamento da pesquisa/);
+ assert.match(nodes['#creation-progress'].innerHTML,/3 de 5/);
+ assert.match(nodes['#creation-progress'].innerHTML,/4 fontes analisadas/);
+ assert.match(nodes['#creation-progress'].innerHTML,/2 fontes preservadas/);
+ assert.match(nodes['#creation-progress'].innerHTML,/Lendo e avaliando fontes/);
+ assert.match(nodes['#creation-progress'].innerHTML,/<progress aria-label="Pesquisa em andamento"><\/progress>/);
+ const writesBeforeResearchUpdate=writes;
+ context.window.PeakCutCreation.refresh([{...projects[0],stage:1,status:'running',message:'Consultando evidências: 3 fontes preservadas.',research_activity:{queries_done:4,queries_total:5,sources_checked:5,sources_kept:3,round:1}}]);
+ assert.match(nodes['#creation-progress'].innerHTML,/4 de 5/);
+ assert.equal(writes,writesBeforeResearchUpdate,'Research updates must preserve the project fields');
+ context.window.PeakCutCreation.refresh([{...projects[0],stage:1,status:'pending',message:'Serviço indisponível'}]);
+ assert.match(nodes['#creation-progress'].innerHTML,/Serviço indisponível/);
+ assert.doesNotMatch(nodes['#creation-progress'].innerHTML,/<progress aria-label="Pesquisa em andamento"/);
  context.window.PeakCutCreation.refresh([{...projects[0],stage:3,status:'waiting_narration',progress:{percent:58,label:'Narração'}}]);
+ assert.doesNotMatch(nodes['#creation-progress'].innerHTML,/Acompanhamento da pesquisa/);
  assert.equal((timeline().match(/is-complete/g)||[]).length,2);
  assert.match(timeline(),/aria-current="step"[^]*?Narração[^]*?Revisão da narração/);
  context.window.PeakCutCreation.refresh([{...projects[0],stage:4,status:'waiting_captions'}]);

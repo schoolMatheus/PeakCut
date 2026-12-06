@@ -38,6 +38,17 @@ class ResearchContext(unittest.TestCase):
     def tearDown(self):
         self.scope.__exit__(None, None, None)
 
+    def test_public_research_activity_has_counts_without_source_content(self):
+        self.p['research_progress'] = {'extra_rounds': 1, 'attempted': ['https://private.example/a'],
+            'batches': [{'queries': ['one', 'two'], 'searched': ['one'], 'complete': True},
+                        {'queries': ['three'], 'searched': []}]}
+        activity = store.public(self.p)['research_activity']
+        self.assertEqual(activity, {'queries_done': 1, 'queries_total': 3, 'sources_checked': 1,
+                                    'sources_kept': 1, 'round': 2})
+        self.assertNotIn('https://', json.dumps(activity))
+        self.p.pop('research_progress')
+        self.assertEqual(store.public(self.p)['research_activity']['queries_total'], 0)
+
     def test_large_archive_is_preserved_but_not_sent_to_script_or_narration(self):
         p = self.p
         p['media_catalog'] = [{'id': f'MID-{i:03}', 'url': f'https://example.com/{i}.png',

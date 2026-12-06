@@ -76,6 +76,8 @@ def install(app, quota, throttle):
 
     @router.get('/memory/{cid}')
     def memory(cid: str):
+        from . import creation_learning
+        guarded(creation_learning.recover, cid)
         return guarded(store.memory, cid)
 
     @router.put('/memory/{cid}')

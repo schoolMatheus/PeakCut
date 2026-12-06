@@ -82,6 +82,8 @@ def save(project, *, creating=False):
             raise FileNotFoundError('Projeto não encontrado nesta conta.')
         project['updated'] = time.time()
         atomic(folder(project) / 'project.json', project)
+        from . import creation_learning
+        creation_learning.sync(project)
     ctx.bump()
     return project
 
@@ -238,6 +240,15 @@ def public(project):
             'review_narration', 'review_captions', 'narration_preview', 'narration_approval', 'captions_preview', 'captions_approval',
             'caption_appearance', 'caption_correction_message', 'pilot_review', 'media_progress', 'editorial_policy', 'meme_request', 'meme_asset', 'footage_coverage')
     result = {**{key: copy.deepcopy(project[key]) for key in keys if key in project}, 'progress': progress(project)}
+    research = project.get('research_progress') or {}
+    batches = research.get('batches', [])
+    result['research_activity'] = {
+        'queries_done': sum(len(batch.get('searched', [])) for batch in batches),
+        'queries_total': sum(len(batch.get('queries', [])) for batch in batches),
+        'sources_checked': len(research.get('attempted', [])),
+        'sources_kept': len(project.get('sources', [])),
+        'round': 1 + research.get('extra_rounds', 0),
+    }
     result['opening_card'] = copy.deepcopy(project.get('script', {}).get('opening_card'))
     reports = project.get('single_narration', {}).get('review', {}).get('parts', [])
     if reports:
@@ -262,8 +273,11 @@ def document(project, name, text):
         with path.open('x', encoding='utf-8') as output:
             output.write(text)
         item = {'path': relative, 'revision': revision, 'sha256': digest(text), 'created': time.time()}
+        previous = project['documents'].get(name)
         project['documents'][name] = item
         project['document_versions'][name] = revision
+        from . import creation_learning
+        creation_learning.document_change(project, name, previous, item, text)
         save(project)
         return item
 
@@ -288,6 +302,8 @@ def memory(cid):
     from .creation_profile import defaults
     value = read(channel_dir(cid) / 'memory.json', {'niche': '', 'confirmed': False, 'preferences': [], 'voices': [], 'history': []})
     value.setdefault('creation_profile', defaults(value.get('niche', ''), bool(value.get('confirmed'))))
+    from . import creation_learning
+    value['learnings'] = creation_learning.read(cid)
     return value
 
 
@@ -357,12 +373,15 @@ def save_memory(cid, body):
                     if key == 'preferences' and entry.get('status', 'declared') not in ('declared', 'confirmed', 'inferred'):
                         raise ValueError('Situação da preferência inválida.')
                     entry.update(at=time.time(), source=entry.get('source', 'user'))
+                    if key == 'preferences':
+                        ident = tuple(' '.join(entry.get(k, '').casefold().split()) for k in ('key', 'value'))
+                        clean = [v for v in clean if tuple(' '.join(v.get(k, '').casefold().split()) for k in ('key', 'value')) != ident]
                     clean.append(entry)
                 value[key] = clean
         value['updated'] = time.time()
         value['history'] = (old.get('history', []) + [{'at': time.time(), 'source': 'user',
             'previous': {k: old.get(k) for k in ('niche', 'confirmed', 'preferences', 'voices')}}])[-100:]
-        atomic(channel_dir(cid) / 'memory.json', value)
+        atomic(channel_dir(cid) / 'memory.json', {k: v for k, v in value.items() if k != 'learnings'})
     ctx.bump()
     return value
 

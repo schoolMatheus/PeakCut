@@ -956,6 +956,11 @@ dialog[open]{animation:fadein .16s ease}
 .creation-submenu .btn{flex:none;white-space:nowrap}
 .creation-submenu .btn.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
 .creation-progress{margin:20px 0 28px}
+.creation-research-counts{display:flex;flex-wrap:wrap;gap:12px 24px;font-size:14px}
+.creation-lesson{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.creation-lesson p{margin:6px 0}
+.creation-research-status .creation-media-status-heading{flex-wrap:wrap}
+@media(prefers-reduced-motion:reduce){.creation-research-status progress:indeterminate{visibility:hidden}}
 .creation-progress-heading{display:flex;justify-content:space-between;gap:16px;margin-bottom:10px;overflow-wrap:anywhere}
 .creation-progress-heading strong{font-size:16px;font-weight:500;flex:none}
 .creation-meter{height:8px;overflow:hidden;background:var(--muted);border-radius:4px}
@@ -1041,7 +1046,7 @@ dialog[open]{animation:fadein .16s ease}
 <script src="/assets/i18n.js?v=20261118-2"></script>
 <script src="/assets/gradient-ascii.js"></script>
 <script src="/assets/creation-profile.js?v=20261129-4"></script>
-<script src="/assets/creation.js?v=20261204-6"></script>
+<script src="/assets/creation.js?v=20261206-1"></script>
 <script>
 /* ============================================================ helpers */
 const $ = (s, r = document) => r.querySelector(s);

@@ -234,6 +234,18 @@ window.PeakCutCreation = (() => {
     return `<section class="creation-media-status" aria-label="Progresso dos clipes"><div class="creation-media-status-heading"><div><strong>Clipes do vídeo</strong><p class="help">Cenas com mídia disponível</p></div><strong class="creation-media-count">${ready}<span> / ${m.total}</span></strong></div><progress aria-label="Cenas com mídia disponível" max="${m.total}" value="${ready}"></progress><div class="creation-media-status-heading"><span class="creation-media-phase">${esc(label)}</span>${active&&phase!=='complete'?`<strong>Cena ${m.current||1} de ${m.total}</strong>`:''}</div>${download}<p class="help" role="status" aria-live="polite">${esc(mediaProgressText(p))}</p></section>`;
   }
 
+  function researchProgressPanel(p) {
+    if(!p||p.stage!==1||p.status==='waiting_niche')return '';
+    const r=p.research_activity||{}, active=p.status==='running';
+    const message=p.message||'', phase=!active?(labels[p.status]||'Pesquisa aguardando'):
+      /Revisando automaticamente/i.test(message)?'Revisando evidências':
+      /Consultando evidências/i.test(message)?'Lendo e avaliando fontes':
+      /Pesquisando evidências/i.test(message)?'Buscando evidências':'Preparando a pesquisa';
+    const counters=p.research_activity?`<div class="creation-research-counts"><span><strong>${r.queries_done||0} de ${r.queries_total||0}</strong> consultas concluídas</span><span><strong>${r.sources_checked||0} fontes analisadas</strong></span><span><strong>${r.sources_kept||0} fontes preservadas</strong></span></div>`:
+      `<p class="help">${p.source_count||0} fontes preservadas. Os contadores detalhados ficam disponíveis após reiniciar o PeakCut.</p>`;
+    return `<section class="creation-media-status creation-research-status" aria-label="Acompanhamento da pesquisa"><div class="creation-media-status-heading"><strong>Acompanhamento da pesquisa</strong><span class="creation-media-phase">${esc(phase)}</span></div>${active?'<progress aria-label="Pesquisa em andamento"></progress>':''}${counters}${r.round>1?`<p class="help">Rodada complementar ${r.round-1} de até 2 · buscando confirmar as informações.</p>`:''}<p class="help" role="status">${esc(message||'Aguardando o início da pesquisa.')}</p><p class="help">As fontes preservadas são as que trouxeram informações úteis. O total de consultas pode aumentar se for preciso confirmar alguma informação.</p></section>`;
+  }
+
   function drawProgress() {
     const target=document.querySelector('#creation-progress');if(!target)return;
     target.hidden=C.section==='setup'||(C.section==='projects'&&!C.pid);
@@ -252,7 +264,7 @@ window.PeakCutCreation = (() => {
     target.innerHTML=`<div class="creation-progress-heading"><span>${p?esc(p.theme):'Progresso da criação'}</span><strong>${percent}%</strong></div>
       <div class="creation-meter" role="progressbar" aria-label="Progresso da criação do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${esc(percent+'% · '+detail)}"><span style="width:${percent}%"></span></div>
       <ol class="creation-timeline" aria-label="Etapas da criação do vídeo">${timeline}</ol>
-      <p class="help">${esc(detail)}</p>${p&&projectBusy(p)?`<p class="help" role="status">${esc(p.message||'Produção em andamento.')} ${p.status==='cancelling'?'Aguarde a interrupção.':'Aguarde; nenhuma ação é necessária agora.'}</p>`:''}`;
+      <p class="help">${esc(detail)}</p>${researchProgressPanel(p)}${p&&p.stage!==1&&projectBusy(p)?`<p class="help" role="status">${esc(p.message||'Produção em andamento.')} ${p.status==='cancelling'?'Aguarde a interrupção.':'Aguarde; nenhuma ação é necessária agora.'}</p>`:''}`;
   }
 
   async function load() {
@@ -307,6 +319,14 @@ window.PeakCutCreation = (() => {
     }});
   }
 
+  function learningPanel(m) {
+    const rows=m?.learnings||[], states={observed:'Problema observado',attempted:'Correção tentada',validated:'Validado automaticamente',approved:'Aprovado pelo usuário',superseded:'Tentativa substituída'};
+    return `<h3>Aprendizados da criação</h3><p class="help">Cada etapa consulta os registros atuais do canal. Tentativas não são soluções comprovadas; aprovação técnica não comprova resultado de público.</p>${rows.length?creationStages.map((name,index)=>{
+      const lessons=rows.filter(r=>r.stage===index+1);
+      return `<details${lessons.length?' open':''}><summary>${index+1} · ${esc(name)} · ${lessons.length} ${lessons.length===1?'aprendizado':'aprendizados'}</summary>${lessons.slice(0,50).map(r=>`<article class="creation-lesson"><strong>${esc(states[r.status]||r.status)}</strong><p><b>Problema:</b> ${esc(r.problem)}</p><p><b>Ajuste:</b> ${esc(r.improvement)}</p>${r.result?`<p><b>Resultado:</b> ${esc(r.result)}</p>`:''}<p class="help">${r.occurrences||1} ${(r.occurrences||1)===1?'ocorrência':'ocorrências'}${r.historical?' · recuperado do histórico':''}</p><details><summary>Origem e versões</summary>${(r.evidence||[]).slice(-20).map(e=>`<p>${button('select','Abrir projeto de origem',`data-cid="${esc(C.cid)}" data-pid="${esc(e.project)}"`)} · ${esc(states[e.status]||e.status)}${e.historical?' · histórico':''}</p>`).join('')}</details></article>`).join('')}${lessons.length>50?'<p class="help">Mostrando os 50 registros mais recentes desta etapa.</p>':''}</details>`;
+    }).join(''):'<p class="help">Nenhum aprendizado registrado ainda. Problemas, correções e validações serão registrados durante a criação.</p>'}`;
+  }
+
   function drawMemory() {
     const target=document.querySelector("#creation-memory"); if(!target)return;
     const m=C.memory;
@@ -316,7 +336,8 @@ window.PeakCutCreation = (() => {
       ${button("save-niche","Confirmar ou alterar nicho")}
       <label class="f">Preferências (uma por linha)<textarea id="creation-preferences" rows="7">${esc((m.preferences||[]).map(p=>`${p.key}: ${p.value}`).join("\n"))}</textarea></label>
       ${button("save-memory","Salvar preferências")}
-      <p class="help">Essas preferências valem para os próximos vídeos deste canal. Ajustes de um projeto só são salvos aqui quando você pedir.</p>
+      <p class="help">As preferências são suas orientações explícitas. Problemas, melhorias e validações são registrados automaticamente nos aprendizados abaixo.</p>
+      <section id="creation-learnings" aria-label="Aprendizados por etapa">${learningPanel(m)}</section>
       <h4>Vozes favoritas</h4>${(m.voices||[]).map((v,i)=>'<div class="row">'+button("use-new-favorite",v.name||`${v.provider} · ${v.voice}`,`data-index="${i}"`)+button("favorite","Usar no serviço de voz",`data-index="${i}"`)+button("remove-favorite","Remover",`data-index="${i}" aria-label="Remover voz ${esc(v.name||v.voice)}"`)+'</div><details><summary>Configuração salva</summary><pre>'+esc(recipeText(favoriteRecipe(v)))+'</pre></details>').join(" ")||'<p class="help">Salve uma voz após ouvir a narração ou em Pesquisa, voz e revisão.</p>'}`;
   }
 
@@ -524,7 +545,7 @@ window.PeakCutCreation = (() => {
     drawProgress();
     const message=target.querySelector?.('.creation-message');if(message)message.textContent=p.message||'';
     const mediaPanel=document.querySelector('#creation-media-live');if(mediaPanel)mediaPanel.innerHTML=mediaProgressPanel(p);
-    const stamp=JSON.stringify({...p,progress:undefined,render_progress:undefined,media_progress:undefined,updated:undefined,message:p.status==='pending'?p.message:undefined,metrics:undefined,publicationResults:performanceReports[performanceKey()],reviewSettings:p.status==='pending'?C.settings?.review:undefined}); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
+    const stamp=JSON.stringify({...p,progress:undefined,research_activity:undefined,render_progress:undefined,media_progress:undefined,updated:undefined,message:p.status==='pending'?p.message:undefined,metrics:undefined,publicationResults:performanceReports[performanceKey()],reviewSettings:p.status==='pending'?C.settings?.review:undefined}); if(stamp===C.projectStamp)return; C.projectStamp=stamp;
     const active=["queued","running","cancelling"].includes(p.status);
     const docs=Object.entries(p.documents||{}).map(([name,item])=>{
       const previous=Array.from({length:Math.max(0,item.revision-1)},(_,i)=>i+1).map(r=>`<a href="${file(item.path.replace(/r\d+\.md$/,`r${String(r).padStart(4,"0")}.md`))}" target="_blank" rel="noopener">r${r}</a>`).join(" · ");
@@ -540,7 +561,10 @@ window.PeakCutCreation = (() => {
     else if(p.status!=="done") actions=button("run","Retomar etapa",C.uploadingMedia[`${C.cid}:${C.pid}`]?'disabled title="Aguarde o envio da mídia terminar"':reviewSetupPause(p)&&missingReviewSettings().length?'disabled title="Confira a IA escolhida para a revisão antes de retomar"':'',true);
     const feedback=video&&!active&&p.status!=="done"?`<section class="creation-feedback"><h3>Revisão</h3>${p.questions?.length?`<ul>${p.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul>`:""}<label class="f">Ajustes ou respostas<textarea id="creation-feedback" data-creation-draft="feedback" rows="4" placeholder="Indique o trecho, o que incomoda e como gostaria que ficasse.">${esc(C.feedback)}</textarea></label><label><input type="checkbox" id="creation-remember"> Salvar este pedido também nas preferências do canal</label><div class="row">${button("feedback","Enviar ajustes")}${p.status==="waiting_feedback"?button("approve",`Aprovar piloto r${p.revision} e finalizar`,"",true):""}</div></section>`:"";
     const resultsOpen=target.querySelector?.("[data-performance-panel]")?.open;
-    target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${deleteButton(p)}</div><h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):active?'':`<p class="creation-message">${esc(p.message||"")}</p>`}
+    const previousStage=Number(p.stage)-1;
+    const previousDisabled=active||previousStage<1||!!C.uploadingMedia[`${C.cid}:${C.pid}`];
+    const previousHelp=active?'Interrompa a execução antes de voltar.':previousStage<1?'Você já está na primeira etapa.':C.uploadingMedia[`${C.cid}:${C.pid}`]?'Aguarde o envio da mídia terminar.':`Refazer ${creationStages[previousStage-1]}. As aprovações posteriores precisarão ser feitas novamente.`;
+    target.innerHTML=`<section class="creation-current"><div class="row">${button('back-projects','← Voltar para projetos')}${button('previous-stage','← Voltar etapa',`${previousDisabled?'disabled ':''}title="${esc(previousHelp)}"`)}${deleteButton(p)}</div>${!previousDisabled?`<p class="help">Voltar etapa gera uma nova versão de ${esc(creationStages[previousStage-1])}. As aprovações posteriores precisarão ser feitas novamente.</p>`:''}<h2>${esc(p.theme)}</h2><p class="help">${esc(labels[p.status]||p.status)} · etapa ${p.stage}/5 · 9:16</p>${p.status==='pending'?pauseNotice(p):active?'':`<p class="creation-message">${esc(p.message||"")}</p>`}
       <div id="creation-media-live">${mediaProgressPanel(p)}</div>
       ${narrationReview(p)}${captionReview(p)}
       ${video?`<video class="creation-preview" controls playsinline preload="metadata" src="${file(video)}"></video><p class="help">${p.artifacts?.final?"Exportação final · 1080×1920":"Último piloto gerado · 540×960"} · narração sintetizada por IA</p>`:""}
@@ -672,6 +696,11 @@ window.PeakCutCreation = (() => {
     if(action==="deepen")return decision("deepen_research");
     if(action==="approve")return decision("approve",{revision:C.project.revision});
     if(action==="feedback") {if(await decision("feedback",{text:C.feedback,remember:document.querySelector("#creation-remember").checked}))C.feedback="";return;}
+    if(action==='previous-stage'){
+      const p=C.project,stage=Number(p?.stage)-1;
+      if(!p||stage<1||stage>4||['running','queued','cancelling'].includes(p.status)||C.uploadingMedia[`${C.cid}:${C.pid}`])return;
+      return decision('restart',{stage});
+    }
     if(action==="restart")return decision("restart",{stage:Number(document.querySelector("#creation-restart").value)});
     if(action==="save-niche") {const niche=document.querySelector("#creation-memory-niche").value.trim();if(!niche)throw Error("Informe o nicho do canal.");await saveChannelMemory({niche,confirmed:true});return toast("Nicho salvo para os próximos projetos.","ok");}
     if(action==="save-memory") {
@@ -733,6 +762,14 @@ window.PeakCutCreation = (() => {
 
   function refresh(projects) {
     if(!document.querySelector("#creation-panel"))return;
+    if(C.section==='memory'&&!C.learningLoading&&Date.now()-(C.learningLoadedAt||0)>10000){
+      const cid=C.cid;C.learningLoading=true;C.learningLoadedAt=Date.now();
+      api('/api/creation/memory/'+encodeURIComponent(cid)).then(m=>{
+        if(C.cid!==cid)return;
+        C.memory={...C.memory,learnings:m.learnings||[]};
+        const panel=document.querySelector('#creation-learnings');if(panel)panel.innerHTML=learningPanel(C.memory);
+      }).catch(()=>{}).finally(()=>{C.learningLoading=false;});
+    }
     if(C.pid&&!C.performanceLoading){
       const key=performanceKey(),cid=C.cid,pid=C.pid;C.performanceLoading=true;
       api(base()+'/performance').then(data=>{if(cid===C.cid&&pid===C.pid){performanceReports[key]=data;drawProject();}}).catch(()=>{}).finally(()=>{C.performanceLoading=false;});

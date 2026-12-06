@@ -13,6 +13,7 @@ from . import creation_prompts as instructions, creation_store as store
 from . import creation_previews as previews
 from . import creation_editorial as editorial
 from . import creation_media_progress as media_progress
+from . import creation_learning as learning
 from .creation_policy import clean_text_layers
 from . import creation_web as web, creation_render as movie
 from . import creation_context as context_views, creation_research as evidence
@@ -95,6 +96,7 @@ def snapshot(project, stage, operation, extra=None):
                'platform': project['platform'], 'brief': project.get('brief', ''),
                'preferences': project['memory'], 'feedback': project.get('feedback', []),
                **(extra or {}), 'editing_capabilities': movie.capabilities()}
+    context['channel_learning'] = learning.context(project['creator'], stage)
     if stage == 2:
         from .creation_performance import context as performance_context
         context['publication_results'] = performance_context(project['creator'])
@@ -283,6 +285,10 @@ def script(project):
                                       {'aspect': '9:16', 'scenes': scenes, 'tracks': result.get('tracks', []),
                                        'opening_card': result['opening_card']}))
     project['script_research_fingerprint'] = project['research_review_fingerprint']
+    learning.note(project, 2, 'script', 'Evitar roteiro sem referências e abertura verificável.',
+                  'Validar referências, cenas executáveis e abertura antes de preparar a narração.',
+                  status='validated', token=project['script_fingerprint'], result='Roteiro passou pelas validações estruturais; eficácia editorial ainda não confirmada.')
+    learning.validate(project, 2, 'validated', result='A nova versão do roteiro passou pelas validações estruturais; revisar o resultado editorial.')
     project.update(stage=3, status='running')
     store.save(project)
 
@@ -343,8 +349,14 @@ def review_media(project, stage, path, expected):
         store.atomic(audit, meta)
         reports.append(report)
         offset += length
-    return {'ok': bool(reports) and all(v['ok'] for v in reports), 'parts': reports,
-            'covered_seconds': duration, 'source_hash': source_hash}
+    outcome = {'ok': bool(reports) and all(v['ok'] for v in reports), 'parts': reports,
+               'covered_seconds': duration, 'source_hash': source_hash}
+    issues = [str(issue) for part in reports for issue in part.get('issues', [])]
+    summaries = [str(part.get('summary', '')) for part in reports]
+    learning.note(project, stage, 'audiovisual_review', '; '.join(issues) if issues else 'Verificar a qualidade audiovisual da versão gerada.',
+                  '; '.join(summaries), status='validated' if outcome['ok'] else 'observed', token=source_hash,
+                  result='Revisão automática aprovada.' if outcome['ok'] else 'Revisão encontrou pendências.')
+    return outcome
 
 
 def narration(project):
@@ -542,6 +554,9 @@ def repair_render(project, issue):
         updated['tracks'] = fixed['tracks']
     project['integrated'] = clean_text_layers(updated)
     store.document(project, I, _json_doc(fixed['document'], project['integrated']))
+    learning.supersede(project, 4, kind='repair')
+    learning.note(project, 4, 'repair', json.dumps(issue, ensure_ascii=False), fixed['document'],
+                  cycle=project['revision'] + 1, token=project['documents'][I]['path'])
     project['history'].append({'action': 'automatic_pilot_repair', 'revision': project['revision'],
                                'code': issue.get('code'), 'at': time.time()})
     store.save(project)
@@ -643,6 +658,7 @@ def pilot(project, repair_attempt=0):
             repair_render(project, {'code': 'audiovisual_review', 'review': report})
             return pilot(project, repair_attempt=1)
         raise store.Pending('O piloto está pronto, mas a revisão encontrou pendências. Veja os problemas abaixo. Retomar etapa tentará corrigir o relatório salvo antes de remontar; não é necessário refazer roteiro ou narração.')
+    learning.validate(project, 4, 'validated', result='A revisão audiovisual da nova versão não encontrou pendências.')
     project.pop('failed_pilot_review',None)
     project.pop('pilot_review',None)
     project.update(status='waiting_feedback', message='Piloto completo disponível. Assista, envie ajustes ou aprove esta versão.')
@@ -716,6 +732,13 @@ def feedback(project, text, *, remember=False, operation_id=None):
         memory = store.memory(project['creator'])
         preferences = memory['preferences'] + [{'key': 'feedback', 'value': text, 'status': 'declared', 'source': 'user'}]
         store.save_memory(project['creator'], {'preferences': preferences[-100:]})
+    requested_stage = int(result.get('restart_stage', 4))
+    if requested_stage in (2, 3, 4):
+        learning.supersede(project, requested_stage, kind='feedback')
+        learning.note(project, requested_stage, 'feedback', text, result.get('changes') or 'Aguardando esclarecimento do pedido.',
+                      status='observed' if result.get('needs_clarification') else 'attempted',
+                      cycle=project.get('script_generation', 0) + 1 if requested_stage == 2 else project.get('voice_take', 0) + 1 if requested_stage == 3 else project['revision'] + 1,
+                      token=str(operation_id or len(project['feedback'])))
     if result.get('needs_clarification'):
         if result.get('changes', '').strip() and int(result.get('restart_stage', 4)) == 4:
             apply_visual_changes(project, result['changes'])
@@ -740,6 +763,8 @@ def feedback(project, text, *, remember=False, operation_id=None):
 
 
 def invalidate(project, stage):
+    if stage <= 2:
+        project['script_generation'] = project.get('script_generation', 0) + 1
     if stage == 4:
         previews.preserve_caption_content_approval(project)
     if stage <= 3:
@@ -772,6 +797,7 @@ def approve(project, revision):
     project['approved_identity'] = identity
     project.update(approved_revision=revision, stage=5, status='ready', message='Piloto aprovado. Pronto para exportação final.')
     project['history'].append({'at': time.time(), 'action': 'approve', 'revision': revision})
+    learning.validate(project, 4, 'approved', cycle=revision, result='Usuário aprovou esta versão exata do piloto.')
     store.save(project)
     return store.public(project)
 
@@ -804,6 +830,9 @@ def finalize(project):
                     'audiovisual': report, 'render': rendered['manifest'], 'approved_identity': project['approved_identity'],
                     'credits': project.get('media_catalog', []), 'feedback': project['feedback'], 'metrics': project['metrics']}))
     project.update(status='done', message='Vídeo final 9:16 disponível para assistir e baixar.')
+    learning.note(project, 5, 'export', 'Evitar entregar arquivo diferente do piloto aprovado ou sem revisão.',
+                  'Verificar identidade do piloto, inspeção técnica e análise audiovisual da exportação.',
+                  status='validated', result='Arquivo final verificado; não indica sucesso de público.', token=project['pilot_hash'])
     store.save(project)
 
 
@@ -859,6 +888,8 @@ def run(cid, pid, *, niche=False):
         store.save(project)
     except Exception as error:
         status = 'pending' if isinstance(error, (store.Pending, ValueError)) else 'error'
+        learning.note(project, project['stage'], 'failure', _redact(str(error)),
+                      'Problema observado; não há solução validada neste registro.', status='observed')
         project.update(status=status, message=_redact(str(error)))
         store.save(project)
     finally:

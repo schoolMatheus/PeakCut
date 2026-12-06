@@ -264,6 +264,11 @@ def research(project, *, advance=True):
                 project['research_review_fingerprint'] = fingerprint(project)
                 store.save(project)
             report = batch['review']
+            from . import creation_learning as learning
+            if _needs_search(report):
+                learning.note(project, 1, 'coverage_gap', 'A revisão encontrou lacunas ou afirmações sem confirmação suficiente.',
+                              'Fazer buscas complementares; manter incertezas explícitas ou omitir afirmações sem apoio.',
+                              status='observed', token=str(progress['extra_rounds']))
             if not _needs_search(report):
                 break
             if batch.get('failed_queries'):
@@ -280,6 +285,10 @@ def research(project, *, advance=True):
             progress['batches'].append({'queries': queries[:3], 'initial': False})
             store.save(project)
         _save_document(project)
+        learning.note(project, 1, 'research_review', 'Evitar tratar fontes repetidas ou evidência insuficiente como confirmação.',
+                      'Revisar cobertura, independência das origens e fonte primária; explicitar o que permanece incerto.',
+                      status='validated', token=project['research_review_fingerprint'],
+                      result='Revisão documentada; incertezas não equivalem a fatos confirmados.')
     project['source_count'] = len(project.get('sources', []))
     if advance:
         project.update(stage=2, status='running', message='Pesquisa revisada automaticamente. Preparando o roteiro.')

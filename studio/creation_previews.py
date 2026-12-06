@@ -89,6 +89,11 @@ def approve_narration(project, sha256, *, save_favorite=False, name=''):
     if not sha256 or sha256 != preview.get('sha256') or preview.get('identity') != _narration_identity(project) or sha256 != engine._file_hash(store.artifact(project, preview['audio'])):
         raise ValueError('A narração ou suas configurações mudaram. Ouça e aprove a prévia atual.')
     project['narration_approval'] = {'sha256': sha256, 'identity': preview['identity'], 'at': time.time()}
+    from . import creation_learning as learning
+    learning.note(project, 3, 'voice_approved', 'Selecionar uma interpretação adequada para a narração.',
+                  'Receita e direção da versão aprovada: ' + json.dumps(preview['voice_config'], ensure_ascii=False),
+                  status='approved', token=sha256, result='Usuário ouviu e aprovou esta versão exata; não é uma preferência universal.')
+    learning.validate(project, 3, 'approved', result='Usuário aprovou a narração exata desta tentativa.')
     if save_favorite:
         favorite = {**copy.deepcopy(preview['voice_config']), 'voice_config': copy.deepcopy(preview['voice_config']),
                     'id': uuid.uuid4().hex, 'name': str(name).strip()[:160] or 'Voz aprovada · ' + project['theme'][:100],
@@ -108,9 +113,16 @@ def select_voice(project, value):
     engine = _engine()
     engine.require_research(project)
     store.read_documents(project, [engine.S])
-    project['voice_config'] = clean_recipe(value)
+    from . import creation_learning as learning
+    previous = project.get('voice_config', {})
+    selected = clean_recipe(value)
+    learning.supersede(project, 3)
+    project['voice_config'] = selected
     project['review_narration'] = True
     engine.invalidate(project, 3)
+    learning.note(project, 3, 'voice_retry', 'Usuário solicitou outra versão da narração; o motivo não foi presumido.',
+                  'Nova tentativa com a receita: ' + json.dumps(selected, ensure_ascii=False) +
+                  ('. A receita foi alterada.' if previous != selected else '. Mesma receita, nova interpretação.'))
     project.pop('narration_voice', None)
     project.update(stage=3, status='ready', message='Receita de voz atualizada. A nova narração será apresentada para revisão.')
     store.save(project)
@@ -332,6 +344,11 @@ def correct_captions(project, text, sha256, style, *, operation_id=None):
             project['pending_operation'].update(phase='applied', changed=False)
         store.save(project)
         return False
+    from . import creation_learning as learning
+    learning.supersede(project, 4, kind='caption_correction')
+    project['caption_learning_round'] = project.get('caption_learning_round', 0) + 1
+    learning.note(project, 4, 'caption_correction', text, summary,
+                  cycle='captions:' + str(project['caption_learning_round']), token=str(operation_id or sha256))
     engine.invalidate(project, 4)
     project.update(caption_overrides=overrides, caption_preview_target=target,
                    caption_style=style, review_captions=True, stage=4, status='ready')
@@ -363,6 +380,9 @@ def approve_captions(project, sha256):
         raise ValueError('O estilo ou a montagem mudaram. Gere e aprove a prévia atual.')
     _check_caption_files(project, preview)
     project['captions_approval'] = {'sha256': sha256, 'identity': preview['identity'], 'at': time.time()}
+    from . import creation_learning as learning
+    learning.validate(project, 4, 'approved', cycle='captions:' + str(project.get('caption_learning_round', 0)),
+                      result='Usuário aprovou a prévia exata das legendas, não o piloto completo.')
     preserve_caption_content_approval(project)
     project['history'].append({'action': 'approve_captions', 'sha256': sha256, 'at': time.time()})
     current = store.read_documents(project, [CAPTIONS_DOC])[CAPTIONS_DOC]
